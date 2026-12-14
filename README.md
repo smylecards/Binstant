@@ -1,0 +1,66 @@
+# Divider Helper
+
+A phone- and desktop-friendly page for placing the numbered bin dividers in a
+Card Chaos storage box. Pick a box and the app walks you through every divider.
+For each one it shows the **last card of the bin before it** and the **first
+card of the bin after it**, with Scryfall images for Magic cards. Swipe left or
+right (or use the buttons or arrow keys) to move between dividers. Tap
+**Placed ✓** to mark a divider done and move to the next one.
+
+## How it decides which cards to show
+
+Card Chaos doesn't record where a card sits inside a bin. Its own "first/last
+card" fields are just the alphabetically first and last names. This app instead
+assumes cards sit in each bin **in the order they were entered** (ascending card
+id), which is how bins are filled:
+
+- Divider *N* marks the start of bin *N*. It goes after the last-entered card of
+  bin *N-1* and before the first-entered card of bin *N*.
+- Divider 1 goes at the front of the box.
+- An empty bin's divider goes right in front of the next divider. The app says so.
+- Where neighbouring bins' card ids overlap (a bin was refilled later), the app
+  shows a "check by eye" note.
+
+Images are matched by set and collector number, then by name. Card Chaos's
+`tcgplayer_id` is a SKU id that Scryfall doesn't know. Cards that aren't Magic,
+plus a few emblems and odd tokens, show their name and set without a picture.
+
+Placed marks are stored in the browser on each device, per box. Use
+**⋯ → Clear progress for this box** to start over.
+
+## Settings (environment variables)
+
+| Name | Required | What it is |
+|---|---|---|
+| `CARDCHAOS_API_KEY` | yes | Your Card Chaos API key. The app only reads (GET). A read-only key is best. |
+| `APP_PASSCODE` | strongly recommended | Passcode asked for once per device. Without it, anyone with the link can see your inventory. |
+| `PORT` | no | Set automatically by most hosts. Defaults to 3000. |
+| `CARDCHAOS_BASE_URL` | no | Defaults to `https://cardchaos.klindel.com/api/v1`. |
+
+## Run it on your computer
+
+Requires Node.js 20 or newer. There are no other dependencies.
+
+```bash
+CARDCHAOS_API_KEY=cs_live_... APP_PASSCODE=pick-something npm start
+```
+
+Then open http://localhost:3000.
+
+## Deploy free on Render
+
+1. Put this folder in a GitHub repository (private is fine).
+2. Sign in at https://render.com with GitHub, choose **New → Blueprint**, and
+   pick the repository. Render reads `render.yaml` and creates a free web service.
+3. When asked, fill in `CARDCHAOS_API_KEY` and `APP_PASSCODE`.
+4. Open the `https://….onrender.com` address it gives you, enter the passcode,
+   and on your phone use **Share → Add to Home Screen**.
+
+On Render's free plan, the service sleeps after about 15 minutes without use.
+The first visit after that takes up to a minute to wake it.
+
+## Tests
+
+```bash
+npm test
+```

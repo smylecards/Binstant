@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: divider-helper
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: CARDCHAOS_API_KEY
+        sync: false
+      - key: APP_PASSCODE
+        sync: false

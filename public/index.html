@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14161a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Divider Helper</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <!-- Box picker -->
+  <section id="boxes-view" class="view">
+    <header class="bar">
+      <h1>Divider Helper</h1>
+      <button id="reload-boxes" class="icon-btn" aria-label="Reload boxes" title="Reload">⟳</button>
+    </header>
+    <p class="hint">Pick a box. Each divider shows the last card before it and the first card after it.</p>
+    <ul id="box-list" class="box-list" aria-live="polite"></ul>
+  </section>
+
+  <!-- Divider walker -->
+  <section id="walk-view" class="view" hidden>
+    <header class="bar">
+      <button id="back" class="icon-btn" aria-label="Back to boxes">‹</button>
+      <div class="title">
+        <div id="box-name" class="box-name"></div>
+        <div id="progress-text" class="progress-text"></div>
+      </div>
+      <button id="menu-btn" class="icon-btn" aria-label="Options">⋯</button>
+    </header>
+    <div class="progress"><div id="progress-fill"></div></div>
+
+    <main id="stage" class="stage" aria-live="polite">
+      <article class="card-slot" id="slot-before">
+        <div class="slot-label" id="label-before"></div>
+        <div class="card-img"><img id="img-before" alt=""><div class="no-img" id="noimg-before"></div></div>
+        <div class="card-name" id="name-before"></div>
+        <div class="card-meta" id="meta-before"></div>
+      </article>
+
+      <button class="divider" id="divider" aria-label="Divider number. Tap to jump to another divider.">
+        <span class="divider-num" id="divider-num"></span>
+        <span class="divider-done" id="divider-done">✓ placed</span>
+        <span class="divider-note" id="divider-note"></span>
+      </button>
+
+      <article class="card-slot" id="slot-after">
+        <div class="slot-label" id="label-after"></div>
+        <div class="card-img"><img id="img-after" alt=""><div class="no-img" id="noimg-after"></div></div>
+        <div class="card-name" id="name-after"></div>
+        <div class="card-meta" id="meta-after"></div>
+      </article>
+    </main>
+
+    <footer class="controls">
+      <button id="prev" aria-label="Previous divider">‹ Prev</button>
+      <button id="done" class="primary">Placed ✓</button>
+      <button id="next" aria-label="Next divider">Next ›</button>
+    </footer>
+  </section>
+
+  <div id="loading" class="overlay" hidden><div class="spinner"></div><p id="loading-text">Loading…</p></div>
+
+  <dialog id="menu">
+    <form method="dialog">
+      <h2>Options</h2>
+      <label class="row">Jump to divider
+        <input id="jump-input" type="number" inputmode="numeric" min="1">
+      </label>
+      <button value="jump" class="primary">Go</button>
+      <button value="next-open" type="submit">Next unplaced divider</button>
+      <button value="refresh" type="submit">Reload box from Card Chaos</button>
+      <button value="reset" type="submit" class="danger">Clear progress for this box</button>
+      <button value="cancel" type="submit">Close</button>
+    </form>
+  </dialog>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
