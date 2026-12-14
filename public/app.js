@@ -111,12 +111,20 @@ function fillSlot(which, side, edgeText) {
     $(`label-${which}`).textContent = '';
     $(`name-${which}`).textContent = edgeText;
     $(`meta-${which}`).textContent = '';
+    $(`copies-${which}`).hidden = true;
     img.removeAttribute('src');
     return;
   }
   slot.classList.remove('edge');
   const c = side.card;
-  $(`label-${which}`).textContent = which === 'before' ? `Last card of bin ${side.bin}` : `First card of bin ${side.bin}`;
+  const copies = side.copies || 1;
+  const many = copies > 1;
+  $(`label-${which}`).textContent = which === 'before'
+    ? (many ? `Last ${copies} cards of bin ${side.bin}` : `Last card of bin ${side.bin}`)
+    : (many ? `First ${copies} cards of bin ${side.bin}` : `First card of bin ${side.bin}`);
+  const badge = $(`copies-${which}`);
+  badge.hidden = !many;
+  badge.textContent = `×${copies} copies`;
   $(`name-${which}`).textContent = c.name;
   const meta = [c.set, c.number && `#${c.number}`, c.condition && c.condition !== 'Near Mint' ? c.condition : null,
     c.printing && c.printing !== 'Normal' ? c.printing : null, c.language && c.language !== 'English' ? c.language : null];
@@ -143,6 +151,10 @@ function render(direction) {
   $('divider-num').textContent = d.number;
   $('divider').classList.toggle('is-done', state.done.has(d.number));
   const notes = [];
+  if (d.sameCard) {
+    const b = d.before.copies || 1, a = d.after.copies || 1;
+    notes.push(`Same card on both sides: ${b} ${b === 1 ? 'copy' : 'copies'} before, ${a} after.`);
+  }
   if (d.binEmpty && d.after) notes.push(`Bin ${d.number} is empty: put this right in front of divider ${d.after.bin}.`);
   else if (d.binEmpty) notes.push(`Bin ${d.number} is empty and no cards come after it.`);
   if (d.uncertain) notes.push('Bins here are out of entry order: check by eye.');

@@ -18,6 +18,11 @@ id), which is how bins are filled:
   bin *N-1* and before the first-entered card of bin *N*.
 - Divider 1 goes at the front of the box.
 - An empty bin's divider goes right in front of the next divider. The app says so.
+- When several copies of the same card sit together at the end of the bin
+  before, or at the start of the bin after, the card shows a "×N copies" badge
+  (e.g. "Last 3 cards of bin 36"). Copies means the same TCGplayer SKU, so the
+  same printing and condition. When the same card is on both sides of a
+  divider, the divider bar says how to split it, e.g. "3 copies before, 2 after".
 - Where neighbouring bins' card ids overlap (a bin was refilled later), the app
   shows a "check by eye" note.
 

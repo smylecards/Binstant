@@ -81,7 +81,7 @@ async function boxDividers(boxId, refresh) {
     if (d.after) boundary.push(d.after.card);
   }
   const images = await resolveImages(boundary);
-  const side = (s) => s && { bin: s.bin, count: s.count, card: { ...pickCard(s.card), ...(images.get(cardKey(s.card)) || {}) } };
+  const side = (s) => s && { bin: s.bin, count: s.count, copies: s.copies, card: { ...pickCard(s.card), ...(images.get(cardKey(s.card)) || {}) } };
 
   const box = cards[0]?.box_name ?? null;
   const data = {
