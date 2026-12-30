@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14161a">
+  <title>Consolidate a box · Divider Helper</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <!-- 1. Upload and pick a box -->
+  <section id="setup-view" class="view">
+    <header class="bar">
+      <a class="icon-btn link-btn" href="/" aria-label="Back to dividers">‹</a>
+      <h1>Consolidate a box</h1>
+    </header>
+    <div id="resume" class="resume" hidden>
+      <div><strong id="resume-title"></strong><div id="resume-sub" class="muted"></div></div>
+      <button id="resume-btn" class="primary">Resume</button>
+      <button id="discard-btn" class="ghost">Discard</button>
+    </div>
+    <p class="hint">Choose your Card Chaos CSV export. It's read on this device and never uploaded.</p>
+    <label class="file-pick">
+      <input id="file" type="file" accept=".csv,text/csv">
+      <span id="file-label">Choose CSV export</span>
+    </label>
+    <p id="file-status" class="muted" aria-live="polite"></p>
+    <ul id="csv-boxes" class="box-list"></ul>
+  </section>
+
+  <!-- 2. Plan summary -->
+  <section id="summary-view" class="view" hidden>
+    <header class="bar">
+      <button id="summary-back" class="icon-btn" aria-label="Back to box list">‹</button>
+      <h1 id="summary-title"></h1>
+    </header>
+    <div id="summary" class="summary"></div>
+    <div class="summary-actions">
+      <button id="start-btn" class="primary">Start step 1</button>
+    </div>
+  </section>
+
+  <!-- 3. Step-by-step walk -->
+  <section id="walk-view" class="view" hidden>
+    <header class="bar">
+      <button id="walk-back" class="icon-btn" aria-label="Back to summary">‹</button>
+      <div class="title">
+        <div id="walk-title" class="box-name"></div>
+        <div id="walk-progress" class="progress-text"></div>
+      </div>
+      <button id="menu-btn" class="icon-btn" aria-label="Options">⋯</button>
+    </header>
+    <div class="progress"><div id="progress-fill"></div></div>
+
+    <main id="stage" class="stage" aria-live="polite">
+      <article class="card-slot" id="slot-top">
+        <div class="slot-label" id="label-top"></div>
+        <div class="card-img"><img id="img-top" alt=""><div class="no-img" id="noimg-top"></div><div class="copies" id="copies-top" hidden></div></div>
+        <div class="card-name" id="name-top"></div>
+        <div class="card-meta" id="meta-top"></div>
+      </article>
+
+      <div class="divider step-bar" id="bar">
+        <span class="step-head" id="bar-head"></span>
+        <span class="divider-done" id="bar-done">✓ done</span>
+        <span class="divider-note" id="bar-note"></span>
+      </div>
+
+      <article class="card-slot" id="slot-bottom">
+        <div class="slot-label" id="label-bottom"></div>
+        <div class="card-img"><img id="img-bottom" alt=""><div class="no-img" id="noimg-bottom"></div><div class="copies" id="copies-bottom" hidden></div></div>
+        <div class="card-name" id="name-bottom"></div>
+        <div class="card-meta" id="meta-bottom"></div>
+      </article>
+    </main>
+
+    <footer class="controls">
+      <button id="prev" aria-label="Previous step">‹ Prev</button>
+      <button id="done" class="primary">Done ✓</button>
+      <button id="next" aria-label="Next step">Next ›</button>
+    </footer>
+  </section>
+
+  <div id="loading" class="overlay" hidden><div class="spinner"></div><p id="loading-text">Loading…</p></div>
+
+  <dialog id="menu">
+    <form method="dialog">
+      <h2>Options</h2>
+      <button value="next-open" class="primary">Next unfinished step</button>
+      <button value="step2">Jump to step 2 (fill)</button>
+      <button value="summary">Show plan summary</button>
+      <button value="reset" class="danger">Clear progress for this plan</button>
+      <button value="cancel">Close</button>
+    </form>
+  </dialog>
+
+  <script src="/consolidate.js" type="module"></script>
+</body>
+</html>

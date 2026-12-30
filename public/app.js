@@ -127,7 +127,7 @@ function fillSlot(which, side, edgeText) {
   badge.textContent = `×${copies} copies`;
   $(`name-${which}`).textContent = c.name;
   const meta = [c.set, c.number && `#${c.number}`, c.condition && c.condition !== 'Near Mint' ? c.condition : null,
-    c.printing && c.printing !== 'Normal' ? c.printing : null, c.language && c.language !== 'English' ? c.language : null];
+    c.printing && c.printing !== 'Normal' ? c.printing : null, c.language && !['English', 'EN'].includes(c.language) ? c.language : null];
   $(`meta-${which}`).textContent = meta.filter(Boolean).join(' · ');
   img.alt = c.name;
   if (c.image) {

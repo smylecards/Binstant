@@ -119,3 +119,30 @@ body.login button { background: var(--accent); color: var(--accent-ink); border:
   .divider-num { font-size: 1.5rem; }
   .controls button { padding: 10px 6px; }
 }
+
+/* ---- Consolidate page ---- */
+.link-btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: inherit;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.text-btn { text-decoration: none; color: inherit; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 12px; padding: 10px 12px; font-size: .9rem; white-space: nowrap; }
+.muted { color: var(--muted); }
+button.ghost { background: transparent; }
+.resume { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; background: var(--panel);
+  border: 1px solid var(--accent); border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; }
+.resume .muted { font-size: .85rem; }
+.file-pick { display: block; margin-bottom: 8px; }
+.file-pick input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.file-pick span { display: block; text-align: center; padding: 18px; border: 2px dashed var(--line); border-radius: 12px;
+  cursor: pointer; font-weight: 700; }
+.file-pick input:focus-visible + span { outline: 2px solid var(--accent); }
+.summary { display: grid; gap: 10px; overflow-y: auto; padding: 4px 0 12px; }
+.summary-row { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.tag { display: inline-block; background: var(--accent); color: var(--accent-ink); font-weight: 800; font-size: .75rem;
+  border-radius: 999px; padding: 2px 8px; margin-right: 6px; vertical-align: 1px; }
+.summary-actions { display: grid; padding: 8px 0 16px; margin-top: auto; }
+.summary-actions button { padding: 16px; }
+.step-bar { cursor: default; }
+.step-head { font-size: 1.35rem; font-weight: 700; line-height: 1.15; }
+.step-head b { font-size: 1.9rem; font-weight: 800; }
+.step-bar.fill-step { background: #6fd39b; }
+.step-bar.is-done .divider-done { display: inline-block; }

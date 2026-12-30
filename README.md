@@ -33,6 +33,30 @@ plus a few emblems and odd tokens, show their name and set without a picture.
 Placed marks are stored in the browser on each device, per box. Use
 **⋯ → Clear progress for this box** to start over.
 
+## Consolidating a box (CSV)
+
+**Consolidate** on the box list opens a page for packing a box tighter, from a
+Card Chaos CSV export. The file is read in the browser and never uploaded. Only
+card names, sets and numbers are sent to the server to look up images.
+
+Pick a box and the app makes the same plan as the Excel backfill sheet. With
+N cards and bins of 50, it keeps ceil(N / 50) bins: all full except the last,
+which holds the remainder.
+
+1. **Pull:** from the lowest bin up, take every card from the bins being freed,
+   plus any extra cards at the back of a kept bin. Each group goes behind the
+   last, so the stack stays in Card Order. Each step shows the bin's first and
+   last card. For a partial pull, it shows the last card that stays and the
+   first card to take.
+2. **Fill:** from the lowest bin up, add cards from the front of the stack to
+   the back of each bin until it's full. Each step shows how many to add, the
+   last card going into that bin and the first card for the next bin, with copy
+   counts when the same card spans the split.
+
+Progress, and the plan itself, are saved on the device, so you can reload or
+come back later without the CSV. Afterwards, update Card Chaos to match before
+placing the dividers.
+
 ## Settings (environment variables)
 
 | Name | Required | What it is |

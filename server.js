@@ -36,11 +36,11 @@ ${error ? '<p class="error">Wrong passcode.</p>' : ''}
 <input name="passcode" type="password" autocomplete="current-password" placeholder="Passcode" autofocus required>
 <button type="submit">Open</button></form></body></html>`;
 
-async function readBody(req) {
+async function readBody(req, limit = 10_000) {
   let body = '';
   for await (const chunk of req) {
     body += chunk;
-    if (body.length > 10_000) break;
+    if (body.length > limit) throw new Error('Request too large');
   }
   return body;
 }
@@ -147,6 +147,20 @@ const server = http.createServer(async (req, res) => {
         .map((b) => ({ id: b.id, name: b.box_name, cardCount: b.card_count, binCount: b.bin_count, capacity: b.max_size }))
         .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
       return send(res, 200, out);
+    }
+
+    // Images for an uploaded card list: { cards: [{ name, set, number }] }
+    if (p === '/api/images' && req.method === 'POST') {
+      let body;
+      try {
+        body = JSON.parse(await readBody(req, 500_000));
+      } catch {
+        return send(res, 400, { error: 'Expected JSON' });
+      }
+      const list = Array.isArray(body?.cards) ? body.cards.slice(0, 600) : [];
+      const cards = list.map((c) => ({ card_name: String(c.name || ''), set_name: c.set ? String(c.set) : null, card_number: c.number ? String(c.number) : '' }));
+      const found = await resolveImages(cards);
+      return send(res, 200, { images: cards.map((c) => found.get(cardKey(c)) || null) });
     }
 
     const m = p.match(/^\/api\/boxes\/(\d+)\/dividers$/);
