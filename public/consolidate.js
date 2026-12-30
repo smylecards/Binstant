@@ -4,6 +4,7 @@ import { parseCSV, rowsToCards, summarizeBoxes, buildPlan, adjustedBoxRows, toCS
 
 const $ = (id) => document.getElementById(id);
 const STORE = 'dh:v1:consolidate';
+const FINISHED = 'dh:v1:consolidated'; // { [box]: { at, total, keep } }
 
 const VERSION = 2;
 let allCards = null; // parsed CSV, in memory only
@@ -20,7 +21,7 @@ const imgKey = (c) => `${c.set}|${c.number}|${c.name}`;
 const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 function show(view) {
-  for (const v of ['setup-view', 'summary-view', 'walk-view']) $(v).hidden = v !== view;
+  for (const v of ['setup-view', 'summary-view', 'walk-view', 'finish-view']) $(v).hidden = v !== view;
 }
 function loading(text) {
   $('loading').hidden = !text;
@@ -42,6 +43,16 @@ function persist() {
   }
 }
 
+const isComplete = () => !!saved && saved.done.length >= saved.steps.length;
+function finishedBoxes() {
+  try {
+    return JSON.parse(localStorage.getItem(FINISHED) || '{}');
+  } catch {
+    return {};
+  }
+}
+const shortDate = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
 // ---- 1. upload + box list ------------------------------------------------------------
 
 function showResume() {
@@ -53,14 +64,19 @@ function showResume() {
   if (saved && saved.version !== VERSION) saved = null; // plan saved by an older version
   $('resume').hidden = !saved;
   if (saved) {
-    $('resume-title').textContent = `Box ${saved.plan.box}`;
-    $('resume-sub').textContent = `${saved.done.length} of ${saved.steps.length} steps done · from ${saved.fileName || 'CSV'}`;
+    const done = isComplete();
+    $('resume-title').textContent = done ? `Box ${saved.plan.box} ✓ complete` : `Box ${saved.plan.box}`;
+    $('resume-sub').textContent = done
+      ? 'Download its updated CSV, or pick the next box below.'
+      : `${saved.done.length} of ${saved.steps.length} steps done · from ${saved.fileName || 'CSV'}`;
+    $('resume-btn').textContent = done ? 'View' : 'Resume';
+    $('discard-btn').textContent = done ? 'Clear' : 'Discard';
   }
 }
 
-$('resume-btn').addEventListener('click', () => openWalk(saved.index));
+$('resume-btn').addEventListener('click', () => (isComplete() ? showFinish() : openWalk(saved.index)));
 $('discard-btn').addEventListener('click', () => {
-  if (!confirm(`Discard the saved plan for box ${saved.plan.box}?`)) return;
+  if (!isComplete() && !confirm(`Discard the saved plan for box ${saved.plan.box}?`)) return;
   localStorage.removeItem(STORE);
   saved = null;
   showResume();
@@ -91,6 +107,7 @@ function renderBoxes(boxes) {
   $('file-status').textContent = `${plural(allCards.length, 'card')} in ${plural(boxes.length, 'box', 'boxes')}. Pick a box to consolidate.`;
   const list = $('csv-boxes');
   list.innerHTML = '';
+  const finished = finishedBoxes();
   for (const b of boxes) {
     const li = document.createElement('li');
     const btn = document.createElement('button');
@@ -98,7 +115,11 @@ function renderBoxes(boxes) {
     btn.querySelector('.bn').textContent = b.name;
     btn.querySelector('.bc').textContent = `${b.count.toLocaleString()} cards · ${b.notFull} bins not full`;
     const bp = btn.querySelector('.bp');
-    if (b.freed > 0) {
+    if (finished[b.name] && b.freed > 0) {
+      // finished here, but this CSV is from before the move
+      bp.textContent = `✓ done ${shortDate(finished[b.name].at)}`;
+      bp.classList.add('finished');
+    } else if (b.freed > 0) {
       bp.textContent = `frees ${b.freed}`;
       bp.classList.add('started');
     } else bp.textContent = 'packed';
@@ -111,7 +132,8 @@ function renderBoxes(boxes) {
 // ---- 2. plan + summary --------------------------------------------------------------------
 
 async function makePlan(boxName) {
-  if (saved && (saved.done.length || saved.index) && !confirm(`This replaces your saved plan for box ${saved.plan.box}. Continue?`)) return;
+  const unfinished = saved && !isComplete() && (saved.done.length || saved.index);
+  if (unfinished && !confirm(`Box ${saved.plan.box} isn't finished (${saved.done.length} of ${saved.steps.length} steps done). Replace it with box ${boxName}?`)) return;
   let plan;
   try {
     plan = buildPlan(allCards, boxName);
@@ -330,7 +352,8 @@ function render(direction) {
   $('walk-progress').textContent = `${isPull ? 'Step 1 · Pull' : 'Step 2 · Fill'} ${stepNo} of ${stepOf} · ${saved.done.length}/${total} done`;
   $('progress-fill').style.width = `${(saved.done.length / total) * 100}%`;
   $('prev').disabled = saved.index === 0;
-  $('next').disabled = saved.index === total - 1;
+  const last = saved.index === total - 1;
+  $('next').textContent = last ? 'Finish ✓' : 'Next ›';
   $('done').textContent = isDone ? '✓ Undo' : 'Mark done';
 
   if (direction) {
@@ -390,9 +413,45 @@ function go(delta) {
 function advance() {
   const id = saved.steps[saved.index].id;
   if (!saved.done.includes(id)) saved.done.push(id);
-  if (saved.index < saved.steps.length - 1) go(1);
-  else render();
+  if (saved.index < saved.steps.length - 1) return go(1);
+  // last step: finish if everything is done, else go to what's left
+  const done = new Set(saved.done);
+  const open = saved.steps.findIndex((st) => !done.has(st.id));
+  if (open < 0) return showFinish();
+  render();
+  if (confirm(`${saved.steps.length - done.size} earlier step(s) aren't marked done. Go to the first one?`)) {
+    saved.index = open;
+    render(-1);
+  }
 }
+
+// ---- 4. finished ----------------------------------------------------------------------------
+
+function showFinish() {
+  persist();
+  const p = saved.plan;
+  const finished = finishedBoxes();
+  finished[p.box] = { at: finished[p.box]?.at || Date.now(), total: p.total, keep: p.keep };
+  localStorage.setItem(FINISHED, JSON.stringify(finished));
+  $('finish-title').textContent = `Box ${p.box} consolidated ✓`;
+  const lastNote = p.lastBinTarget === p.capacity ? `all ${p.keep} full` : `${p.keep - 1} full + ${p.lastBinTarget} in bin ${p.keep}`;
+  $('finish-text').textContent = `${p.total.toLocaleString()} cards now in ${p.keep} bins (${lastNote}).${p.freedBins ? ` Bins ${p.keep + 1}–${p.usedBinsBefore} are free.` : ''}`;
+  const csv = saved.csv || csvInMemory;
+  $('finish-download').hidden = !csv;
+  show('finish-view');
+}
+
+$('finish-download').addEventListener('click', () => $('download-btn').click());
+$('finish-steps').addEventListener('click', () => openWalk(saved.index));
+$('finish-next').addEventListener('click', () => {
+  localStorage.removeItem(STORE);
+  saved = null;
+  csvInMemory = null;
+  showResume();
+  show('setup-view');
+  if (allCards) renderBoxes(summarizeBoxes(allCards));
+  window.scrollTo(0, 0);
+});
 
 function toggleDone() {
   const id = saved.steps[saved.index].id;

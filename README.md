@@ -62,6 +62,10 @@ doesn't accept it.
 In both walk-throughs, **Next** (or swiping left) marks the current step done.
 The middle button marks or unmarks a step without moving.
 
+On the last step, **Finish ✓** opens a "Box consolidated" screen with the CSV
+download and **Consolidate another box**. Finished boxes are marked "✓ done" in
+the box list until you load a CSV exported after the move.
+
 Progress, and the plan itself, are saved on the device, so you can reload or
 come back later without the CSV. Afterwards, update Card Chaos to match before
 placing the dividers.
