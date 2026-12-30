@@ -38,6 +38,8 @@
     </header>
     <div id="summary" class="summary"></div>
     <div class="summary-actions">
+      <button id="download-btn">Download updated CSV</button>
+      <p id="download-note" class="muted small" hidden>Choose the CSV again to download the updated file.</p>
       <button id="start-btn" class="primary">Start step 1</button>
     </div>
   </section>
@@ -76,10 +78,19 @@
       </article>
     </main>
 
+    <main id="list-stage" class="list-stage" hidden aria-live="polite">
+      <div class="divider step-bar" id="list-bar">
+        <span class="step-head" id="list-head"></span>
+        <span class="divider-done">✓ done</span>
+        <span class="divider-note" id="list-note"></span>
+      </div>
+      <ol id="pull-bins" class="pull-bins"></ol>
+    </main>
+
     <footer class="controls">
       <button id="prev" aria-label="Previous step">‹ Prev</button>
-      <button id="done" class="primary">Done ✓</button>
-      <button id="next" aria-label="Next step">Next ›</button>
+      <button id="done">Mark done</button>
+      <button id="next" class="primary" aria-label="Next step">Next ›</button>
     </footer>
   </section>
 

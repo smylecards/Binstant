@@ -165,7 +165,7 @@ function render(direction) {
   $('progress-fill').style.width = `${(state.done.size / total) * 100}%`;
   $('prev').disabled = state.index === 0;
   $('next').disabled = state.index === total - 1;
-  $('done').textContent = state.done.has(d.number) ? 'Undo ✓' : 'Placed ✓';
+  $('done').textContent = state.done.has(d.number) ? '✓ Undo' : 'Mark placed';
 
   if (direction) {
     const stage = $('stage');
@@ -204,22 +204,24 @@ function go(delta) {
   render(delta);
 }
 
+// Next (button, swipe left, right arrow) marks the current divider placed first.
+function advance() {
+  state.done.add(state.data.dividers[state.index].number);
+  if (state.index < state.data.dividers.length - 1) go(1);
+  else render();
+}
+
 function togglePlaced() {
   const n = state.data.dividers[state.index].number;
-  if (state.done.has(n)) {
-    state.done.delete(n);
-    render();
-  } else {
-    state.done.add(n);
-    if (state.index < state.data.dividers.length - 1) go(1);
-    else render();
-  }
+  if (state.done.has(n)) state.done.delete(n);
+  else state.done.add(n);
+  render();
 }
 
 // ---- input: buttons, swipes, keys ------------------------------------------------
 
 $('prev').addEventListener('click', () => go(-1));
-$('next').addEventListener('click', () => go(1));
+$('next').addEventListener('click', advance);
 $('done').addEventListener('click', togglePlaced);
 $('back').addEventListener('click', () => (location.hash = ''));
 $('reload-boxes').addEventListener('click', showBoxes);
@@ -235,12 +237,12 @@ stage.addEventListener('touchend', (e) => {
   const dx = t.clientX - touch.x;
   const dy = t.clientY - touch.y;
   touch = null;
-  if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.3) go(dx < 0 ? 1 : -1); // swipe left = next
+  if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.3) (dx < 0 ? advance() : go(-1)); // swipe left = next
 });
 
 document.addEventListener('keydown', (e) => {
   if ($('walk-view').hidden || $('menu').open) return;
-  if (e.key === 'ArrowRight') go(1);
+  if (e.key === 'ArrowRight') advance();
   else if (e.key === 'ArrowLeft') go(-1);
   else if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); togglePlaced(); }
 });

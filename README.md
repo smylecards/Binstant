@@ -4,8 +4,8 @@ A phone- and desktop-friendly page for placing the numbered bin dividers in a
 Card Chaos storage box. Pick a box and the app walks you through every divider.
 For each one it shows the **last card of the bin before it** and the **first
 card of the bin after it**, with Scryfall images for Magic cards. Swipe left or
-right (or use the buttons or arrow keys) to move between dividers. Tap
-**Placed ✓** to mark a divider done and move to the next one.
+right (or use the buttons or arrow keys) to move between dividers. Going to
+the next divider marks the current one placed.
 
 ## How it decides which cards to show
 
@@ -43,15 +43,24 @@ Pick a box and the app makes the same plan as the Excel backfill sheet. With
 N cards and bins of 50, it keeps ceil(N / 50) bins: all full except the last,
 which holds the remainder.
 
-1. **Pull:** from the lowest bin up, take every card from the bins being freed,
-   plus any extra cards at the back of a kept bin. Each group goes behind the
-   last, so the stack stays in Card Order. Each step shows the bin's first and
-   last card. For a partial pull, it shows the last card that stays and the
-   first card to take.
+1. **Pull:** from the lowest bin up, take any extra cards at the back of a kept
+   bin, then every card from the bins being freed. Each group goes behind the
+   last, so the stack stays in Card Order. A partial pull gets its own page with
+   the last card that stays and the first card to take. The bins to empty
+   completely are listed together on one page.
 2. **Fill:** from the lowest bin up, add cards from the front of the stack to
    the back of each bin until it's full. Each step shows how many to add, the
    last card going into that bin and the first card for the next bin, with copy
    counts when the same card spans the split.
+
+**Download updated CSV** on the plan overview saves the box's rows as they will
+be after consolidation: new Bin, Location and Card Order (reusing the box's
+existing Card Order numbers), in the new order, plus a "Previous Location"
+column for moved cards. Delete that column before re-importing if Card Chaos
+doesn't accept it.
+
+In both walk-throughs, **Next** (or swiping left) marks the current step done.
+The middle button marks or unmarks a step without moving.
 
 Progress, and the plan itself, are saved on the device, so you can reload or
 come back later without the CSV. Afterwards, update Card Chaos to match before

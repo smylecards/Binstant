@@ -82,3 +82,24 @@ test('reads the Card Chaos CSV export format', () => {
 test('reports missing columns', () => {
   assert.deepEqual(rowsToCards(parseCSV('Foo,Bar\n1,2\n')).missing, ['name', 'box', 'bin']);
 });
+
+test('updated CSV moves cards to their new bins and keeps other columns', async () => {
+  const { adjustedBoxRows, toCSV } = await import('../public/consolidate-plan.js');
+  const csv = 'Card Name,Column,Row,Box,Bin,Card Order,Location,Bin Capacity\n' +
+    'a,1,1,E,1,10,C1-R1-E-B1,2\n' +
+    'b,1,1,E,2,11,C1-R1-E-B2,2\n' +
+    'c,1,1,E,3,12,C1-R1-E-B3,2\n' +
+    'x,1,1,F,1,13,C1-R1-F-B1,2\n';
+  const rows = parseCSV(csv);
+  const { cards, header, col } = rowsToCards(rows);
+  const plan = buildPlan(cards, 'E');
+  // 3 cards, bins of 2 -> bin 1 keeps a and gets c from bin 3; bin 2 keeps b
+  const out = adjustedBoxRows(rows, header, col, plan);
+  assert.deepEqual(out[0].slice(-1), ['Previous Location']);
+  assert.deepEqual(out.slice(1).map((r) => [r[0], r[4], r[5], r[6], r[8]]), [
+    ['a', '1', '10', 'C1-R1-E-B1', ''],
+    ['c', '1', '11', 'C1-R1-E-B1', 'C1-R1-E-B3'],
+    ['b', '2', '12', 'C1-R1-E-B2', ''],
+  ]);
+  assert.match(toCSV([['a,b', 'q"q']]), /^"a,b","q""q"\r\n$/);
+});

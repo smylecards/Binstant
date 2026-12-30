@@ -59,14 +59,14 @@ const REQUIRED = ['name', 'box', 'bin'];
 
 // Turns parsed CSV rows into card objects. Returns { cards, missing }.
 export function rowsToCards(rows) {
-  if (!rows.length) return { cards: [], missing: REQUIRED };
+  if (!rows.length) return { cards: [], missing: REQUIRED, header: [], col: {} };
   const header = rows[0].map((h) => h.trim().toLowerCase());
   const col = {};
   for (const [key, names] of Object.entries(COLUMNS)) {
     col[key] = header.findIndex((h) => names.includes(h));
   }
   const missing = REQUIRED.filter((k) => col[k] < 0);
-  if (missing.length) return { cards: [], missing };
+  if (missing.length) return { cards: [], missing, header: rows[0], col };
   const get = (r, k) => (col[k] >= 0 ? (r[col[k]] ?? '').trim() : '');
   const num = (v) => {
     const x = Number(String(v).replace(/[^0-9.\-]/g, ''));
@@ -80,7 +80,7 @@ export function rowsToCards(rows) {
     const box = get(r, 'box');
     if (!box || bin == null) continue;
     cards.push({
-      row: i, // file order, used when Card Order is missing
+      row: i, // index into the parsed rows; also file order when Card Order is missing
       name: get(r, 'name'),
       number: get(r, 'number'),
       set: get(r, 'set'),
@@ -97,7 +97,7 @@ export function rowsToCards(rows) {
       game: get(r, 'game'),
     });
   }
-  return { cards, missing: [] };
+  return { cards, missing: [], header: rows[0], col };
 }
 
 // Per-box summary for the box picker.
@@ -220,14 +220,24 @@ export function buildPlan(allCards, boxName, opts = {}) {
     p.lastCopies = runCopies(p.cards, true);
   });
 
-  const binsBefore = byBin.size;
+  // Final layout: each kept bin's remaining cards, then the cards added to it
+  const addedTo = new Map(fills.map((f) => [f.bin, f.cards]));
+  const finalOrder = [];
+  for (let n = 1; n <= keep; n++) {
+    const stays = (byBin.get(n) || []).slice(0, target(n));
+    for (const c of stays) finalOrder.push({ card: c, bin: n, moved: false });
+    for (const c of addedTo.get(n) || []) finalOrder.push({ card: c, bin: n, moved: true });
+  }
+  if (finalOrder.length !== total) throw new Error('Plan error: final layout lost cards');
+
   return {
+    finalOrder,
     box: boxName,
     total,
     capacity,
     keep,
     lastBinTarget: target(keep),
-    binsBefore,
+    binsBefore: byBin.size,
     usedBinsBefore: maxBin,
     freedBins: Math.max(maxBin - keep, 0),
     stackSize: stack.length,
@@ -235,4 +245,45 @@ export function buildPlan(allCards, boxName, opts = {}) {
     fills,
     fullAlready: [...byBin.entries()].filter(([n, l]) => n <= keep && l.length === target(n)).map(([n]) => n),
   };
+}
+
+// ---- updated CSV ------------------------------------------------------------------
+
+const csvField = (v) => {
+  const t = v == null ? '' : String(v);
+  return /[",\r\n]|^\s|\s$/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+};
+export const toCSV = (rows) => rows.map((r) => r.map(csvField).join(',')).join('\r\n') + '\r\n';
+
+// The box's rows as they will be after consolidation, in the new order, with
+// Bin, Location and Card Order updated, plus a "Previous Location" column
+// filled in for moved cards (delete it before re-importing if not wanted).
+// Card Order reuses the box's existing Card Order values, so other boxes
+// in the file are unaffected.
+export function adjustedBoxRows(rows, header, col, plan) {
+  const locIdx = col.location;
+  const colIdx = header.findIndex((h) => h.trim().toLowerCase() === 'column');
+  const rowIdx = header.findIndex((h) => h.trim().toLowerCase() === 'row');
+  const orders = plan.finalOrder
+    .map((e) => e.card.order)
+    .filter((o) => o != null)
+    .sort((a, b) => a - b);
+  const useOrder = col.order >= 0 && orders.length === plan.finalOrder.length;
+  const out = [[...header, 'Previous Location']];
+  plan.finalOrder.forEach((e, i) => {
+    const r = [...rows[e.card.row]];
+    while (r.length < header.length) r.push('');
+    const oldBin = r[col.bin];
+    const oldLoc = locIdx >= 0 ? r[locIdx] : '';
+    r[col.bin] = String(e.bin);
+    if (useOrder) r[col.order] = String(orders[i]);
+    if (locIdx >= 0) {
+      if (/-B\d+$/.test(oldLoc)) r[locIdx] = oldLoc.replace(/-B\d+$/, `-B${e.bin}`);
+      else if (colIdx >= 0 && rowIdx >= 0) r[locIdx] = `C${r[colIdx]}-R${r[rowIdx]}-${e.card.box}-B${e.bin}`;
+    }
+    const moved = String(e.bin) !== String(oldBin).trim();
+    r.push(moved ? oldLoc || `Bin ${oldBin}` : '');
+    out.push(r);
+  });
+  return out;
 }

@@ -1,13 +1,16 @@
 // Consolidation walk-through: upload a Card Chaos CSV, pick a box, then step
 // through pulling cards from the back bins and backfilling the earlier bins.
-import { parseCSV, rowsToCards, summarizeBoxes, buildPlan } from './consolidate-plan.js';
+import { parseCSV, rowsToCards, summarizeBoxes, buildPlan, adjustedBoxRows, toCSV } from './consolidate-plan.js';
 
 const $ = (id) => document.getElementById(id);
 const STORE = 'dh:v1:consolidate';
 
+const VERSION = 2;
 let allCards = null; // parsed CSV, in memory only
+let parsed = null; // { rows, header, col } for writing the updated CSV
 let fileName = '';
-// saved: { plan, steps, images, done: [], index, fileName, savedAt }
+let csvInMemory = null; // fallback when the updated CSV is too big to save
+// saved: { version, plan, steps, images, done: [], index, fileName, csv, savedAt }
 let saved = null;
 
 // ---- helpers ---------------------------------------------------------------------
@@ -29,6 +32,12 @@ function persist() {
   try {
     localStorage.setItem(STORE, JSON.stringify(saved));
   } catch (err) {
+    // most likely over the storage quota: keep the CSV in memory only
+    if (saved.csv) {
+      csvInMemory = saved.csv;
+      saved.csv = null;
+      try { localStorage.setItem(STORE, JSON.stringify(saved)); return; } catch {}
+    }
     console.warn('Could not save progress', err);
   }
 }
@@ -41,6 +50,7 @@ function showResume() {
   } catch {
     saved = null;
   }
+  if (saved && saved.version !== VERSION) saved = null; // plan saved by an older version
   $('resume').hidden = !saved;
   if (saved) {
     $('resume-title').textContent = `Box ${saved.plan.box}`;
@@ -65,10 +75,12 @@ $('file').addEventListener('change', async (e) => {
   $('csv-boxes').innerHTML = '';
   await new Promise((r) => setTimeout(r, 30)); // let the status paint
   try {
-    const { cards, missing } = rowsToCards(parseCSV(await file.text()));
+    const rows = parseCSV(await file.text());
+    const { cards, missing, header, col } = rowsToCards(rows);
     if (missing.length) throw new Error(`The file is missing these columns: ${missing.join(', ')}`);
     if (!cards.length) throw new Error('No card rows found.');
     allCards = cards;
+    parsed = { rows, header, col };
     renderBoxes(summarizeBoxes(cards));
   } catch (err) {
     $('file-status').textContent = err.message;
@@ -108,7 +120,7 @@ async function makePlan(boxName) {
     return;
   }
   const steps = [];
-  for (const p of plan.pulls) {
+  for (const p of plan.pulls.filter((x) => !x.all)) {
     steps.push({
       id: `p${p.bin}`, kind: 'pull', bin: p.bin, all: p.all, count: p.count, binCount: p.binCount,
       stackFrom: p.stackFrom, stackTo: p.stackTo,
@@ -116,6 +128,15 @@ async function makePlan(boxName) {
         : { card: slim(p.staysLast), copies: 0, label: `Last card that stays in bin ${p.bin}` },
       bottom: p.all ? { card: slim(p.lastCard), copies: p.lastCopies, label: `Last card of bin ${p.bin}` }
         : { card: slim(p.firstCard), copies: p.firstCopies, label: p.count === 1 ? 'Card to take' : 'First card to take' },
+    });
+  }
+  const whole = plan.pulls.filter((x) => x.all);
+  if (whole.length) {
+    steps.push({
+      id: 'pull-list', kind: 'pull-list', afterPartial: steps.length > 0,
+      bins: whole.map((p) => ({ bin: p.bin, count: p.count })),
+      count: whole.reduce((n, p) => n + p.count, 0),
+      stackFrom: whole[0].stackFrom, stackTo: whole[whole.length - 1].stackTo,
     });
   }
   plan.fills.forEach((f, i) => {
@@ -131,7 +152,14 @@ async function makePlan(boxName) {
     usedBinsBefore: plan.usedBinsBefore, freedBins: plan.freedBins, stackSize: plan.stackSize,
     pullBins: plan.pulls.length, fillBins: plan.fills.length, fullAlready: plan.fullAlready,
   };
-  saved = { plan: summary, steps, images: {}, done: [], index: 0, fileName };
+  let csv = null;
+  try {
+    csv = toCSV(adjustedBoxRows(parsed.rows, parsed.header, parsed.col, plan));
+  } catch (err) {
+    console.warn('Could not build the updated CSV', err);
+  }
+  csvInMemory = null;
+  saved = { version: VERSION, plan: summary, steps, images: {}, done: [], index: 0, fileName, csv };
   persist();
   renderSummary();
   show('summary-view');
@@ -151,6 +179,9 @@ function renderSummary() {
   };
   const lastNote = p.lastBinTarget === p.capacity ? `all ${p.keep} full` : `${p.keep - 1} full + ${p.lastBinTarget} in bin ${p.keep}`;
   add(`<b>${p.total.toLocaleString()}</b> cards fit in <b>${p.keep}</b> bins (${lastNote}).`);
+  const csv = saved.csv || csvInMemory;
+  $('download-btn').hidden = !csv || !p.stackSize;
+  $('download-note').hidden = !!csv || !p.stackSize;
   if (!p.stackSize) {
     add('This box is already packed. Nothing to move.');
     $('start-btn').hidden = true;
@@ -171,6 +202,19 @@ $('summary-back').addEventListener('click', () => {
   show('setup-view');
 });
 $('start-btn').addEventListener('click', () => openWalk(saved.index));
+$('download-btn').addEventListener('click', () => {
+  const csv = saved.csv || csvInMemory;
+  if (!csv) return;
+  const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  const day = new Date().toISOString().slice(0, 10);
+  a.download = `${saved.plan.box} consolidated ${day}.csv`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+});
 
 // Scryfall images for every card the walk shows, fetched in chunks.
 async function fetchImages() {
@@ -253,12 +297,17 @@ const done = () => new Set(saved.done);
 function render(direction) {
   const s = saved.steps[saved.index];
   const isDone = done().has(s.id);
-  const pullCount = saved.steps.filter((x) => x.kind === 'pull').length;
-  const stepNo = s.kind === 'pull' ? saved.index + 1 : saved.index - pullCount + 1;
-  const stepOf = s.kind === 'pull' ? pullCount : saved.steps.length - pullCount;
+  const isPull = s.kind !== 'fill';
+  const pullCount = saved.steps.filter((x) => x.kind !== 'fill').length;
+  const stepNo = isPull ? saved.index + 1 : saved.index - pullCount + 1;
+  const stepOf = isPull ? pullCount : saved.steps.length - pullCount;
+  const list = s.kind === 'pull-list';
+  $('stage').hidden = list;
+  $('list-stage').hidden = !list;
+  if (list) renderPullList(s, isDone);
 
-  fillSlot('top', s.top);
-  fillSlot('bottom', s.bottom, s.kind === 'fill' ? 'Stack is now empty ✓' : '');
+  if (!list) fillSlot('top', s.top);
+  if (!list) fillSlot('bottom', s.bottom, s.kind === 'fill' ? 'Stack is now empty ✓' : '');
 
   const notes = [];
   if (s.kind === 'pull') {
@@ -278,20 +327,41 @@ function render(direction) {
   $('bar').classList.toggle('fill-step', s.kind === 'fill');
 
   const total = saved.steps.length;
-  $('walk-progress').textContent = `${s.kind === 'pull' ? 'Step 1 · Pull' : 'Step 2 · Fill'} ${stepNo} of ${stepOf} · ${saved.done.length}/${total} done`;
+  $('walk-progress').textContent = `${isPull ? 'Step 1 · Pull' : 'Step 2 · Fill'} ${stepNo} of ${stepOf} · ${saved.done.length}/${total} done`;
   $('progress-fill').style.width = `${(saved.done.length / total) * 100}%`;
   $('prev').disabled = saved.index === 0;
   $('next').disabled = saved.index === total - 1;
-  $('done').textContent = isDone ? 'Undo ✓' : 'Done ✓';
+  $('done').textContent = isDone ? '✓ Undo' : 'Mark done';
 
   if (direction) {
-    const stage = $('stage');
+    const stage = list ? $('list-stage') : $('stage');
     stage.classList.remove('slide-left', 'slide-right');
     void stage.offsetWidth;
     stage.classList.add(direction > 0 ? 'slide-left' : 'slide-right');
   }
   persist();
   preload();
+}
+
+// One page listing every bin to empty completely, in pull order.
+function renderPullList(s, isDone) {
+  const first = s.bins[0].bin;
+  const last = s.bins[s.bins.length - 1].bin;
+  const contiguous = last - first + 1 === s.bins.length;
+  $('list-head').innerHTML = contiguous && s.bins.length > 1
+    ? `Pull bins ${first}–${last}: <b>all ${s.count.toLocaleString()}</b>`
+    : `Pull ${s.bins.length === 1 ? `bin ${first}` : `${s.bins.length} bins`}: <b>all ${s.count.toLocaleString()}</b>`;
+  $('list-note').textContent = `${s.afterPartial ? 'Behind the cards you just pulled, s' : 'S'}tack them in this order, bin ${first} in front, bin ${last} at the back.`;
+  $('list-bar').classList.toggle('is-done', isDone);
+  const ol = $('pull-bins');
+  ol.innerHTML = '';
+  for (const b of s.bins) {
+    const li = document.createElement('li');
+    li.innerHTML = '<span class="pb-bin"></span><span class="pb-count"></span>';
+    li.querySelector('.pb-bin').textContent = b.bin;
+    li.querySelector('.pb-count').textContent = `${b.count} card${b.count === 1 ? '' : 's'}`;
+    ol.append(li);
+  }
 }
 
 const preloaded = new Set();
@@ -316,20 +386,23 @@ function go(delta) {
   render(delta);
 }
 
+// Next (button, swipe left, right arrow) marks the current step done first.
+function advance() {
+  const id = saved.steps[saved.index].id;
+  if (!saved.done.includes(id)) saved.done.push(id);
+  if (saved.index < saved.steps.length - 1) go(1);
+  else render();
+}
+
 function toggleDone() {
   const id = saved.steps[saved.index].id;
-  if (saved.done.includes(id)) {
-    saved.done = saved.done.filter((x) => x !== id);
-    render();
-  } else {
-    saved.done.push(id);
-    if (saved.index < saved.steps.length - 1) go(1);
-    else render();
-  }
+  if (saved.done.includes(id)) saved.done = saved.done.filter((x) => x !== id);
+  else saved.done.push(id);
+  render();
 }
 
 $('prev').addEventListener('click', () => go(-1));
-$('next').addEventListener('click', () => go(1));
+$('next').addEventListener('click', advance);
 $('done').addEventListener('click', toggleDone);
 $('walk-back').addEventListener('click', () => {
   renderSummary();
@@ -337,21 +410,22 @@ $('walk-back').addEventListener('click', () => {
 });
 
 let touch = null;
-const stage = $('stage');
-stage.addEventListener('touchstart', (e) => {
-  if (e.touches.length === 1) touch = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-}, { passive: true });
-stage.addEventListener('touchend', (e) => {
-  if (!touch) return;
-  const t = e.changedTouches[0];
-  const dx = t.clientX - touch.x;
-  const dy = t.clientY - touch.y;
-  touch = null;
-  if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.3) go(dx < 0 ? 1 : -1);
-});
+for (const el of [$('stage'), $('list-stage')]) {
+  el.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 1) touch = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  }, { passive: true });
+  el.addEventListener('touchend', (e) => {
+    if (!touch) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - touch.x;
+    const dy = t.clientY - touch.y;
+    touch = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.3) (dx < 0 ? advance() : go(-1));
+  });
+}
 document.addEventListener('keydown', (e) => {
   if ($('walk-view').hidden || $('menu').open) return;
-  if (e.key === 'ArrowRight') go(1);
+  if (e.key === 'ArrowRight') advance();
   else if (e.key === 'ArrowLeft') go(-1);
   else if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggleDone(); }
 });
