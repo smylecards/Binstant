@@ -70,6 +70,23 @@ Progress, and the plan itself, are saved on the device, so you can reload or
 come back later without the CSV. Afterwards, update Card Chaos to match before
 placing the dividers.
 
+### Empty a box
+
+After loading the CSV, switch to **Empty a box** to clear one box out entirely,
+usually the least full one (it's listed first). Each of its bins moves as a
+whole stack, never split:
+
+1. Into empty bins in the other boxes, filling the box with the most empty bins
+   first so the stacks land in as few boxes as possible. Stacks keep their order.
+2. Anything left goes into a partly full bin with room for the whole stack,
+   behind the cards already there.
+
+Stacks that fit nowhere stay put, and the summary lists them. Each step shows
+the source bin, the destination box and bin, and the stack's first and last
+card. **Download moved cards CSV** gives a row for each moved card with Box,
+Bin, Column, Row and Location updated and the old location added. Card Order is
+left unchanged.
+
 ## Settings (environment variables)
 
 | Name | Required | What it is |

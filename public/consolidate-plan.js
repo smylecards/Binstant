@@ -287,3 +287,143 @@ export function adjustedBoxRows(rows, header, col, plan) {
   });
   return out;
 }
+
+// ---- empty a box --------------------------------------------------------------------
+//
+// Moves whole bin stacks out of one box (by default the least full) into other
+// boxes, never splitting a stack:
+//   1. Empty bins first, filling the boxes with the most empty bins first so the
+//      stacks land in as few boxes as possible. Stacks keep their order.
+//   2. Stacks still left go into the partly filled bin they fit best
+//      (least room left over), largest stacks first. They go behind the cards
+//      already there.
+// Stacks that fit nowhere stay put.
+
+function boxLayouts(allCards) {
+  const boxes = new Map();
+  for (const c of allCards) {
+    if (!boxes.has(c.box)) boxes.set(c.box, { name: c.box, capacity: c.capacity || 50, maxSize: c.maxSize, bins: new Map(), count: 0 });
+    const b = boxes.get(c.box);
+    if (!b.bins.has(c.bin)) b.bins.set(c.bin, []);
+    b.bins.get(c.bin).push(c);
+    b.count++;
+  }
+  const order = (a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.row - b.row;
+  for (const b of boxes.values()) {
+    for (const list of b.bins.values()) list.sort(order);
+    const used = Math.max(0, ...b.bins.keys());
+    b.binCount = Math.max(b.maxSize && b.capacity ? Math.round(b.maxSize / b.capacity) : 0, used);
+  }
+  return boxes;
+}
+
+export function leastFullBox(allCards) {
+  let best = null;
+  for (const b of boxLayouts(allCards).values()) if (!best || b.count < best.count) best = b;
+  return best && best.name;
+}
+
+export function buildEmptyBoxPlan(allCards, sourceBox) {
+  const boxes = boxLayouts(allCards);
+  const src = boxes.get(sourceBox);
+  if (!src) throw new Error(`No cards found for box ${sourceBox}`);
+  const stacks = [...src.bins.entries()]
+    .filter(([, l]) => l.length)
+    .sort((a, b) => a[0] - b[0])
+    .map(([bin, cards]) => ({ bin, cards }));
+
+  // destination bins, per box
+  const dests = [...boxes.values()]
+    .filter((b) => b.name !== sourceBox)
+    .map((b) => {
+      const empty = [];
+      const partial = [];
+      for (let n = 1; n <= b.binCount; n++) {
+        const have = b.bins.get(n)?.length || 0;
+        if (have === 0) empty.push(n);
+        else if (have < b.capacity) partial.push({ bin: n, have, room: b.capacity - have, last: b.bins.get(n)[have - 1] });
+      }
+      return { box: b, empty, partial };
+    })
+    .sort((a, b) => b.empty.length - a.empty.length || a.box.name.localeCompare(b.box.name, undefined, { numeric: true }));
+
+  const moves = [];
+  let i = 0;
+  for (const d of dests) {
+    for (const bin of d.empty) {
+      if (i >= stacks.length) break;
+      const s = stacks[i];
+      if (s.cards.length > d.box.capacity) break; // oversize stack: leave for later
+      moves.push({ from: s.bin, cards: s.cards, toBox: d.box.name, toBin: bin, toHave: 0, after: null });
+      i++;
+    }
+  }
+  const leftover = stacks.slice(i).sort((a, b) => b.cards.length - a.cards.length);
+  const unplaced = [];
+  const partials = dests.flatMap((d) => d.partial.map((p) => ({ ...p, box: d.box.name })));
+  for (const s of leftover) {
+    let best = null;
+    for (const p of partials) if (p.room >= s.cards.length && (!best || p.room < best.room)) best = p;
+    if (!best) { unplaced.push(s); continue; }
+    moves.push({ from: s.bin, cards: s.cards, toBox: best.box, toBin: best.bin, toHave: best.have, after: best.last });
+    best.have += s.cards.length;
+    best.room -= s.cards.length;
+    best.last = s.cards[s.cards.length - 1];
+  }
+
+  // walk order: destination box (in the order filled), then bin
+  const rank = new Map(dests.map((d, k) => [d.box.name, k]));
+  moves.sort((a, b) => rank.get(a.toBox) - rank.get(b.toBox) || a.toBin - b.toBin || a.from - b.from);
+  for (const m of moves) {
+    m.count = m.cards.length;
+    m.firstCard = m.cards[0];
+    m.lastCard = m.cards[m.cards.length - 1];
+    m.firstCopies = runCopies(m.cards, false);
+    m.lastCopies = runCopies(m.cards, true);
+  }
+  const moved = moves.reduce((n, m) => n + m.count, 0);
+  const toBoxes = [...new Set(moves.map((m) => m.toBox))];
+  return {
+    mode: 'empty',
+    box: sourceBox,
+    total: src.count,
+    stacks: stacks.length,
+    moves,
+    moved,
+    toBoxes: toBoxes.map((name) => ({ name, stacks: moves.filter((m) => m.toBox === name).length, cards: moves.filter((m) => m.toBox === name).reduce((n, m) => n + m.count, 0) })),
+    unplaced: unplaced.map((s) => ({ bin: s.bin, count: s.cards.length })).sort((a, b) => a.bin - b.bin),
+    stays: unplaced.reduce((n, s) => n + s.cards.length, 0),
+  };
+}
+
+// Rows for every card that moves, with Box, Bin and Location updated and the
+// old location in an added "Previous Location" column. Card Order is left as is.
+export function movedCardsRows(rows, header, col, plan, allCards) {
+  const lower = header.map((h) => h.trim().toLowerCase());
+  const colIdx = lower.indexOf('column');
+  const rowIdx = lower.indexOf('row');
+  // where each destination box sits, from any of its cards
+  const place = new Map();
+  for (const c of allCards) {
+    if (place.has(c.box)) continue;
+    const r = rows[c.row];
+    place.set(c.box, { column: colIdx >= 0 ? r[colIdx] : '', row: rowIdx >= 0 ? r[rowIdx] : '' });
+  }
+  const out = [[...header, 'Previous Location']];
+  for (const m of plan.moves) {
+    const p = place.get(m.toBox) || { column: '', row: '' };
+    for (const c of m.cards) {
+      const r = [...rows[c.row]];
+      while (r.length < header.length) r.push('');
+      const oldLoc = col.location >= 0 ? r[col.location] : `${c.box} bin ${c.bin}`;
+      r[col.box] = m.toBox;
+      r[col.bin] = String(m.toBin);
+      if (colIdx >= 0) r[colIdx] = p.column;
+      if (rowIdx >= 0) r[rowIdx] = p.row;
+      if (col.location >= 0) r[col.location] = `C${p.column}-R${p.row}-${m.toBox}-B${m.toBin}`;
+      r.push(oldLoc);
+      out.push(r);
+    }
+  }
+  return out;
+}

@@ -103,3 +103,40 @@ test('updated CSV moves cards to their new bins and keeps other columns', async 
   ]);
   assert.match(toCSV([['a,b', 'q"q']]), /^"a,b","q""q"\r\n$/);
 });
+
+test('empty-a-box plan moves whole stacks into empty bins first, then best-fit partial bins', async () => {
+  const { buildEmptyBoxPlan, leastFullBox } = await import('../public/consolidate-plan.js');
+  const mk = (box, counts, cap = 5) => {
+    const out = [];
+    counts.forEach((k, i) => { for (let j = 0; j < k; j++) out.push({ row: out.length + 1, name: `${box}${i}-${j}`, box, bin: i + 1, order: j, capacity: cap, maxSize: cap * counts.length }); });
+    return out;
+  };
+  // S is the least full; A has 2 empty bins, B has 1 empty bin and a bin with room 3
+  const cards = [...mk('S', [4, 2, 1, 3]), ...mk('A', [5, 0, 0, 5]), ...mk('B', [2, 0, 5, 5])];
+  cards.forEach((c, k) => (c.row = k + 1));
+  assert.equal(leastFullBox(cards), 'S');
+  const plan = buildEmptyBoxPlan(cards, 'S');
+  // stacks fill empty bins in order (A2, A3, B2); bin 4's stack then goes
+  // into B's bin 1, the partly full bin with exactly enough room
+  assert.deepEqual(plan.moves.map((m) => [m.from, m.toBox, m.toBin, m.count, m.toHave]), [
+    [1, 'A', 2, 4, 0],
+    [2, 'A', 3, 2, 0],
+    [4, 'B', 1, 3, 2],
+    [3, 'B', 2, 1, 0],
+  ]);
+  assert.equal(plan.moves[2].after.name, 'B0-1');
+  assert.equal(plan.moved, 10);
+  assert.equal(plan.stays, 0);
+});
+
+test('moved-cards CSV rewrites box, bin and location', async () => {
+  const { buildEmptyBoxPlan, movedCardsRows } = await import('../public/consolidate-plan.js');
+  const csv = 'Card Name,Column,Row,Box,Bin,Card Order,Location,Bin Capacity,Max Size\n' +
+    'a,1,1,S,1,1,C1-R1-S-B1,2,4\n' +
+    'b,2,3,T,1,2,C2-R3-T-B1,2,4\n';
+  const rows = parseCSV(csv);
+  const { cards, header, col } = rowsToCards(rows);
+  const plan = buildEmptyBoxPlan(cards, 'S');
+  const out = movedCardsRows(rows, header, col, plan, cards);
+  assert.deepEqual(out[1], ['a', '2', '3', 'T', '2', '1', 'C2-R3-T-B2', '2', '4', 'C1-R1-S-B1']);
+});

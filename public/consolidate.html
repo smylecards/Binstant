@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#14161a">
-  <title>Consolidate a box · Divider Helper</title>
+  <title>Consolidate · Divider Helper</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
@@ -14,7 +14,7 @@
   <section id="setup-view" class="view">
     <header class="bar">
       <a class="icon-btn link-btn" href="/" aria-label="Back to dividers">‹</a>
-      <h1>Consolidate a box</h1>
+      <h1>Consolidate</h1>
     </header>
     <div id="resume" class="resume" hidden>
       <div><strong id="resume-title"></strong><div id="resume-sub" class="muted"></div></div>
@@ -26,6 +26,10 @@
       <input id="file" type="file" accept=".csv,text/csv">
       <span id="file-label">Choose CSV export</span>
     </label>
+    <div id="mode-tabs" class="tabs" role="group" aria-label="What to do" hidden>
+      <button data-mode="pack" aria-pressed="true">Pack a box</button>
+      <button data-mode="empty" aria-pressed="false">Empty a box</button>
+    </div>
     <p id="file-status" class="muted" aria-live="polite"></p>
     <ul id="csv-boxes" class="box-list"></ul>
   </section>

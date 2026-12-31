@@ -1,10 +1,11 @@
 // Consolidation walk-through: upload a Card Chaos CSV, pick a box, then step
 // through pulling cards from the back bins and backfilling the earlier bins.
-import { parseCSV, rowsToCards, summarizeBoxes, buildPlan, adjustedBoxRows, toCSV } from './consolidate-plan.js';
+import { parseCSV, rowsToCards, summarizeBoxes, buildPlan, adjustedBoxRows, toCSV, buildEmptyBoxPlan, movedCardsRows } from './consolidate-plan.js';
 
 const $ = (id) => document.getElementById(id);
 const STORE = 'dh:v1:consolidate';
-const FINISHED = 'dh:v1:consolidated'; // { [box]: { at, total, keep } }
+const FINISHED = 'dh:v1:consolidated'; // { [box]: { at, total, keep } } for packed boxes
+const EMPTIED = 'dh:v1:emptied'; // { [box]: { at, moved } }
 
 const VERSION = 2;
 let allCards = null; // parsed CSV, in memory only
@@ -13,6 +14,7 @@ let fileName = '';
 let csvInMemory = null; // fallback when the updated CSV is too big to save
 // saved: { version, plan, steps, images, done: [], index, fileName, csv, savedAt }
 let saved = null;
+let mode = 'pack'; // box list mode: 'pack' one box tighter, or 'empty' one box into the others
 
 // ---- helpers ---------------------------------------------------------------------
 
@@ -44,13 +46,14 @@ function persist() {
 }
 
 const isComplete = () => !!saved && saved.done.length >= saved.steps.length;
-function finishedBoxes() {
+function finishedBoxes(key = FINISHED) {
   try {
-    return JSON.parse(localStorage.getItem(FINISHED) || '{}');
+    return JSON.parse(localStorage.getItem(key) || '{}');
   } catch {
     return {};
   }
 }
+const isEmptyMode = () => saved?.mode === 'empty';
 const shortDate = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
 // ---- 1. upload + box list ------------------------------------------------------------
@@ -65,9 +68,10 @@ function showResume() {
   $('resume').hidden = !saved;
   if (saved) {
     const done = isComplete();
-    $('resume-title').textContent = done ? `Box ${saved.plan.box} ✓ complete` : `Box ${saved.plan.box}`;
+    const what = isEmptyMode() ? `Empty box ${saved.plan.box}` : `Box ${saved.plan.box}`;
+    $('resume-title').textContent = done ? `${what} ✓ complete` : what;
     $('resume-sub').textContent = done
-      ? 'Download its updated CSV, or pick the next box below.'
+      ? `Download its ${isEmptyMode() ? 'moved cards' : 'updated'} CSV, or pick the next box below.`
       : `${saved.done.length} of ${saved.steps.length} steps done · from ${saved.fileName || 'CSV'}`;
     $('resume-btn').textContent = done ? 'View' : 'Resume';
     $('discard-btn').textContent = done ? 'Clear' : 'Discard';
@@ -97,14 +101,24 @@ $('file').addEventListener('change', async (e) => {
     if (!cards.length) throw new Error('No card rows found.');
     allCards = cards;
     parsed = { rows, header, col };
+    $('mode-tabs').hidden = false;
     renderBoxes(summarizeBoxes(cards));
   } catch (err) {
     $('file-status').textContent = err.message;
   }
 });
 
+for (const tab of document.querySelectorAll('#mode-tabs button')) {
+  tab.addEventListener('click', () => {
+    mode = tab.dataset.mode;
+    for (const t of document.querySelectorAll('#mode-tabs button')) t.setAttribute('aria-pressed', String(t === tab));
+    if (allCards) renderBoxes(summarizeBoxes(allCards));
+  });
+}
+
 function renderBoxes(boxes) {
-  $('file-status').textContent = `${plural(allCards.length, 'card')} in ${plural(boxes.length, 'box', 'boxes')}. Pick a box to consolidate.`;
+  if (mode === 'empty') return renderEmptyBoxes(boxes);
+  $('file-status').textContent = `${plural(allCards.length, 'card')} in ${plural(boxes.length, 'box', 'boxes')}. Pack a box: fill its bins from the back so the free bins end up at the end.`;
   const list = $('csv-boxes');
   list.innerHTML = '';
   const finished = finishedBoxes();
@@ -129,11 +143,96 @@ function renderBoxes(boxes) {
   }
 }
 
+// Empty-a-box list: fewest cards first, the least full marked as the suggestion.
+function renderEmptyBoxes(boxes) {
+  $('file-status').textContent = 'Empty a box: move its bins, as whole stacks, into empty bins in the other boxes. Least full first.';
+  const list = $('csv-boxes');
+  list.innerHTML = '';
+  const emptied = finishedBoxes(EMPTIED);
+  [...boxes].sort((a, b) => a.count - b.count).forEach((b, k) => {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.innerHTML = '<span class="bn"></span><span class="bc"></span><span class="bp"></span>';
+    btn.querySelector('.bn').textContent = b.name;
+    btn.querySelector('.bc').textContent = `${b.count.toLocaleString()} cards · ${b.usedBins} bins in use`;
+    const bp = btn.querySelector('.bp');
+    if (emptied[b.name] && b.count) {
+      bp.textContent = `✓ emptied ${shortDate(emptied[b.name].at)}`;
+      bp.classList.add('finished');
+    } else if (k === 0 && b.count) {
+      bp.textContent = 'least full';
+      bp.classList.add('started');
+    } else bp.textContent = '›';
+    btn.addEventListener('click', () => makeEmptyPlan(b.name));
+    li.append(btn);
+    list.append(li);
+  });
+}
+
 // ---- 2. plan + summary --------------------------------------------------------------------
 
-async function makePlan(boxName) {
+function confirmReplace(label) {
   const unfinished = saved && !isComplete() && (saved.done.length || saved.index);
-  if (unfinished && !confirm(`Box ${saved.plan.box} isn't finished (${saved.done.length} of ${saved.steps.length} steps done). Replace it with box ${boxName}?`)) return;
+  return !unfinished || confirm(`${isEmptyMode() ? 'Emptying' : 'Box'} ${saved.plan.box} isn't finished (${saved.done.length} of ${saved.steps.length} steps done). Replace it with ${label}?`);
+}
+
+async function makeEmptyPlan(boxName) {
+  if (!confirmReplace(`emptying box ${boxName}`)) return;
+  let plan;
+  try {
+    plan = buildEmptyBoxPlan(allCards, boxName);
+  } catch (err) {
+    alert(err.message);
+    return;
+  }
+  const steps = plan.moves.map((m) => ({
+    id: `m${m.from}`, kind: 'move', from: m.from, toBox: m.toBox, toBin: m.toBin, toHave: m.toHave, count: m.count,
+    after: slim(m.after),
+    top: { card: slim(m.firstCard), copies: m.firstCopies, label: `First card of bin ${m.from}` },
+    bottom: { card: slim(m.lastCard), copies: m.lastCopies, label: `Last card of bin ${m.from}` },
+  }));
+  const summary = {
+    box: plan.box, total: plan.total, stacks: plan.stacks, moved: plan.moved, stays: plan.stays,
+    toBoxes: plan.toBoxes, unplaced: plan.unplaced, intoPartial: plan.moves.filter((m) => m.toHave > 0).length,
+  };
+  let csv = null;
+  try {
+    csv = toCSV(movedCardsRows(parsed.rows, parsed.header, parsed.col, plan, allCards));
+  } catch (err) {
+    console.warn('Could not build the moved cards CSV', err);
+  }
+  csvInMemory = null;
+  saved = { version: VERSION, mode: 'empty', plan: summary, steps, images: {}, done: [], index: 0, fileName, csv };
+  persist();
+  renderSummary();
+  show('summary-view');
+  fetchImages();
+}
+
+function renderEmptySummary(add) {
+  const p = saved.plan;
+  $('summary-title').textContent = `Empty box ${p.box}`;
+  const csv = saved.csv || csvInMemory;
+  $('download-btn').textContent = 'Download moved cards CSV';
+  $('download-btn').hidden = !csv || !p.moved;
+  $('download-note').hidden = !!csv || !p.moved;
+  $('start-btn').textContent = 'Start moving';
+  $('start-btn').hidden = !p.moved;
+  if (!p.moved) {
+    add(p.total ? 'None of its bins fit anywhere else right now.' : 'This box is already empty.');
+    return;
+  }
+  add(p.stays
+    ? `Moves <b>${p.moved.toLocaleString()}</b> of ${p.total.toLocaleString()} cards (${plural(p.stacks - p.unplaced.length, 'stack')}). <b>${p.stays.toLocaleString()}</b> cards in ${plural(p.unplaced.length, 'bin')} have nowhere to go and stay: bins ${p.unplaced.map((u) => u.bin).join(', ')}.`
+    : `Moves all <b>${p.total.toLocaleString()}</b> cards (${plural(p.stacks, 'stack')}). Box ${p.box} ends up empty.`);
+  add(`Each stack moves whole: take every card in the bin and put it in the bin shown, in the same order.${p.intoPartial ? ` ${plural(p.intoPartial, 'stack')} go behind cards already in a bin.` : ''}`);
+  const rows = p.toBoxes.map((b) => `<li><b>${b.name}</b>: ${plural(b.stacks, 'stack')}, ${b.cards.toLocaleString()} cards</li>`).join('');
+  add(`Into ${plural(p.toBoxes.length, 'box', 'boxes')}, one at a time:<ul class="dest-list">${rows}</ul>`);
+  add('<span class="muted">Afterwards, update Card Chaos with the moved cards CSV before placing dividers.</span>');
+}
+
+async function makePlan(boxName) {
+  if (!confirmReplace(`box ${boxName}`)) return;
   let plan;
   try {
     plan = buildPlan(allCards, boxName);
@@ -181,7 +280,7 @@ async function makePlan(boxName) {
     console.warn('Could not build the updated CSV', err);
   }
   csvInMemory = null;
-  saved = { version: VERSION, plan: summary, steps, images: {}, done: [], index: 0, fileName, csv };
+  saved = { version: VERSION, mode: 'pack', plan: summary, steps, images: {}, done: [], index: 0, fileName, csv };
   persist();
   renderSummary();
   show('summary-view');
@@ -190,7 +289,6 @@ async function makePlan(boxName) {
 
 function renderSummary() {
   const p = saved.plan;
-  $('summary-title').textContent = `Box ${p.box}`;
   const el = $('summary');
   el.innerHTML = '';
   const add = (html) => {
@@ -199,6 +297,10 @@ function renderSummary() {
     div.innerHTML = html;
     el.append(div);
   };
+  if (isEmptyMode()) return renderEmptySummary(add);
+  $('summary-title').textContent = `Box ${p.box}`;
+  $('download-btn').textContent = 'Download updated CSV';
+  $('start-btn').textContent = 'Start step 1';
   const lastNote = p.lastBinTarget === p.capacity ? `all ${p.keep} full` : `${p.keep - 1} full + ${p.lastBinTarget} in bin ${p.keep}`;
   add(`<b>${p.total.toLocaleString()}</b> cards fit in <b>${p.keep}</b> bins (${lastNote}).`);
   const csv = saved.csv || csvInMemory;
@@ -231,7 +333,7 @@ $('download-btn').addEventListener('click', () => {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   const day = new Date().toISOString().slice(0, 10);
-  a.download = `${saved.plan.box} consolidated ${day}.csv`;
+  a.download = `${saved.plan.box} ${isEmptyMode() ? 'moved cards' : 'consolidated'} ${day}.csv`;
   document.body.append(a);
   a.click();
   a.remove();
@@ -272,7 +374,7 @@ async function fetchImages() {
 function openWalk(index) {
   show('walk-view');
   saved.index = Math.min(Math.max(index || 0, 0), saved.steps.length - 1);
-  $('walk-title').textContent = `Box ${saved.plan.box}`;
+  $('walk-title').textContent = isEmptyMode() ? `Emptying ${saved.plan.box}` : `Box ${saved.plan.box}`;
   render();
   fetchImages();
 }
@@ -319,6 +421,7 @@ const done = () => new Set(saved.done);
 function render(direction) {
   const s = saved.steps[saved.index];
   const isDone = done().has(s.id);
+  const isMove = s.kind === 'move';
   const isPull = s.kind !== 'fill';
   const pullCount = saved.steps.filter((x) => x.kind !== 'fill').length;
   const stepNo = isPull ? saved.index + 1 : saved.index - pullCount + 1;
@@ -332,7 +435,13 @@ function render(direction) {
   if (!list) fillSlot('bottom', s.bottom, s.kind === 'fill' ? 'Stack is now empty ✓' : '');
 
   const notes = [];
-  if (s.kind === 'pull') {
+  if (isMove) {
+    $('bar-head').innerHTML = `Bin ${s.from} → ${s.toBox} · bin ${s.toBin}<br><b>all ${s.count}</b>`;
+    notes.push(`Take every card from ${saved.plan.box} bin ${s.from}.`);
+    notes.push(s.toHave ? `Put them behind ${s.after.name} (${s.toHave} already in bin ${s.toBin}).` : `Bin ${s.toBin} is empty.`);
+    const prev = saved.steps[saved.index - 1];
+    if (!prev || prev.toBox !== s.toBox) notes.unshift(`Now box ${s.toBox}.`);
+  } else if (s.kind === 'pull') {
     $('bar-head').innerHTML = s.all
       ? `Pull bin ${s.bin}: <b>all ${s.count}</b>`
       : `Bin ${s.bin}: pull <b>last ${s.count}</b>`;
@@ -347,9 +456,12 @@ function render(direction) {
   $('bar-note').textContent = notes.join(' ');
   $('bar').classList.toggle('is-done', isDone);
   $('bar').classList.toggle('fill-step', s.kind === 'fill');
+  $('bar').classList.toggle('move-step', isMove);
 
   const total = saved.steps.length;
-  $('walk-progress').textContent = `${isPull ? 'Step 1 · Pull' : 'Step 2 · Fill'} ${stepNo} of ${stepOf} · ${saved.done.length}/${total} done`;
+  $('walk-progress').textContent = isMove
+    ? `Move ${saved.index + 1} of ${total} · ${saved.done.length}/${total} done`
+    : `${isPull ? 'Step 1 · Pull' : 'Step 2 · Fill'} ${stepNo} of ${stepOf} · ${saved.done.length}/${total} done`;
   $('progress-fill').style.width = `${(saved.done.length / total) * 100}%`;
   $('prev').disabled = saved.index === 0;
   const last = saved.index === total - 1;
@@ -430,14 +542,29 @@ function advance() {
 function showFinish() {
   persist();
   const p = saved.plan;
+  if (isEmptyMode()) return showEmptyFinish();
   const finished = finishedBoxes();
   finished[p.box] = { at: finished[p.box]?.at || Date.now(), total: p.total, keep: p.keep };
   localStorage.setItem(FINISHED, JSON.stringify(finished));
   $('finish-title').textContent = `Box ${p.box} consolidated ✓`;
+  $('finish-download').textContent = 'Download updated CSV';
   const lastNote = p.lastBinTarget === p.capacity ? `all ${p.keep} full` : `${p.keep - 1} full + ${p.lastBinTarget} in bin ${p.keep}`;
   $('finish-text').textContent = `${p.total.toLocaleString()} cards now in ${p.keep} bins (${lastNote}).${p.freedBins ? ` Bins ${p.keep + 1}–${p.usedBinsBefore} are free.` : ''}`;
   const csv = saved.csv || csvInMemory;
   $('finish-download').hidden = !csv;
+  show('finish-view');
+}
+
+function showEmptyFinish() {
+  const p = saved.plan;
+  const emptied = finishedBoxes(EMPTIED);
+  emptied[p.box] = { at: emptied[p.box]?.at || Date.now(), moved: p.moved };
+  localStorage.setItem(EMPTIED, JSON.stringify(emptied));
+  $('finish-title').textContent = p.stays ? `Box ${p.box} mostly emptied ✓` : `Box ${p.box} emptied ✓`;
+  const into = p.toBoxes.map((b) => `${b.name} (${b.stacks})`).join(', ');
+  $('finish-text').textContent = `${p.moved.toLocaleString()} cards moved into ${into}.${p.stays ? ` ${p.stays} cards stay in bins ${p.unplaced.map((u) => u.bin).join(', ')}.` : ''}`;
+  $('finish-download').textContent = 'Download moved cards CSV';
+  $('finish-download').hidden = !(saved.csv || csvInMemory);
   show('finish-view');
 }
 
