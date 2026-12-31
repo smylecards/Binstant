@@ -210,3 +210,10 @@ button.ghost { background: transparent; }
   .kbd-hint { display: block; text-align: center; color: var(--muted); font-size: .85rem; padding: 0 0 14px; }
   .kbd-hint kbd { font: inherit; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 0 6px; background: var(--panel); }
 }
+.inv-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 2px 0 10px; }
+.inv-bar .muted { font-size: .9rem; }
+.inv-bar .text-btn { flex: none; }
+@media (min-width: 900px) { .inv-bar { max-width: 760px; } }
+.warn-note { background: #3a2a12; border: 1px solid #7a5a1f; color: #f3d9a4; border-radius: 10px; padding: 8px 12px; font-size: .85rem; margin: 0 0 10px; }
+.warn-note code { font-size: .8rem; }
+@media (min-width: 900px) { .warn-note { max-width: 760px; } }

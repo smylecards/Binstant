@@ -21,11 +21,11 @@
       <button id="resume-btn" class="primary">Resume</button>
       <button id="discard-btn" class="ghost">Discard</button>
     </div>
-    <p class="hint">Choose your Card Chaos CSV export. It's read on this device and never uploaded.</p>
-    <label class="file-pick">
-      <input id="file" type="file" accept=".csv,text/csv">
-      <span id="file-label">Choose CSV export</span>
-    </label>
+    <p id="durable-note" class="warn-note" hidden>Progress is only kept until the server restarts. Add <code>GITHUB_TOKEN</code> and <code>DATA_REPO</code> on Render to keep it (see README).</p>
+    <div class="inv-bar">
+      <span id="inv-status" class="muted">Live inventory from Card Chaos</span>
+      <button id="refresh-btn" class="text-btn" title="Reload from Card Chaos">⟳ Refresh</button>
+    </div>
     <div id="mode-tabs" class="tabs" role="group" aria-label="What to do" hidden>
       <button data-mode="pack" aria-pressed="true">Pack a box</button>
       <button data-mode="empty" aria-pressed="false">Empty a box</button>
@@ -43,7 +43,7 @@
     <div id="summary" class="summary"></div>
     <div class="summary-actions">
       <button id="download-btn">Download updated CSV</button>
-      <p id="download-note" class="muted small" hidden>Choose the CSV again to download the updated file.</p>
+      <p id="download-note" class="muted small" hidden>No CSV was saved for this plan. Plan the box again to get one.</p>
       <button id="start-btn" class="primary">Start step 1</button>
     </div>
   </section>

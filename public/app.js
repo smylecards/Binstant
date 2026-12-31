@@ -1,26 +1,54 @@
 // Divider Helper front end: pick a box, then walk its dividers one at a time.
+import * as sync from './sync.js';
+
 const $ = (id) => document.getElementById(id);
 
 const state = { boxes: [], box: null, data: null, index: 0, done: new Set() };
 
-// ---- progress, kept on this device ------------------------------------------
+// ---- progress, shared by every device (by box name: box ids can change) -------
 
-const progressKey = (boxId) => `dh:v1:box:${boxId}`;
-function loadProgress(boxId) {
-  try {
-    const p = JSON.parse(localStorage.getItem(progressKey(boxId)) || '{}');
-    return { done: new Set(p.done || []), index: p.index || 0 };
-  } catch {
-    return { done: new Set(), index: 0 };
-  }
+const progressKey = (boxName) => `walk:${boxName}`;
+function loadProgress(boxName) {
+  const p = sync.get(progressKey(boxName)) || {};
+  return { done: new Set(p.done || []), index: p.index || 0 };
 }
 function saveProgress() {
   if (!state.data) return;
-  localStorage.setItem(
-    progressKey(state.data.boxId),
-    JSON.stringify({ done: [...state.done], index: state.index, total: state.data.dividers.length, at: Date.now() }),
-  );
+  const done = [...state.done].sort((a, b) => a - b);
+  sync.set(progressKey(state.data.boxName), done.length || state.index
+    ? { done, index: state.index, total: state.data.dividers.length }
+    : null);
 }
+
+// Progress saved on this device by the older version: send it up once.
+function migrateLocalProgress() {
+  if (localStorage.getItem('dh:v1:migrated')) return;
+  for (const b of state.boxes) {
+    try {
+      const old = JSON.parse(localStorage.getItem(`dh:v1:box:${b.id}`) || 'null');
+      if (old?.done?.length && !sync.get(progressKey(b.name))) {
+        sync.set(progressKey(b.name), { done: old.done, index: old.index || 0, total: old.total || b.binCount });
+      }
+    } catch {}
+  }
+  localStorage.setItem('dh:v1:migrated', '1');
+}
+
+// Progress made on another device: follow it.
+sync.onChange((keys) => {
+  if (state.data) {
+    if (!keys.includes(progressKey(state.data.boxName))) return;
+    const p = loadProgress(state.data.boxName);
+    state.done = p.done;
+    const n = state.data.dividers.length;
+    const index = Math.min(Math.max(p.index, 0), n - 1);
+    const delta = index - state.index;
+    state.index = index;
+    render(delta);
+  } else if (!$('boxes-view').hidden && state.boxes.length && keys.some((k) => k.startsWith('walk:'))) {
+    renderBoxList();
+  }
+});
 
 // ---- api ---------------------------------------------------------------------
 
@@ -58,9 +86,15 @@ async function showBoxes() {
     list.append(li);
     return;
   }
+  migrateLocalProgress();
+  renderBoxList();
+}
+
+function renderBoxList() {
+  const list = $('box-list');
   list.innerHTML = '';
   for (const b of state.boxes) {
-    const saved = JSON.parse(localStorage.getItem(progressKey(b.id)) || 'null');
+    const saved = sync.get(progressKey(b.name));
     const doneCount = saved?.done?.length || 0;
     const total = saved?.total || b.binCount;
     const li = document.createElement('li');
@@ -92,7 +126,8 @@ async function openBox(boxId, startAt, refresh = false) {
     return;
   }
   loading(null);
-  const p = loadProgress(boxId);
+  state.data.boxName ||= state.boxes.find((b) => String(b.id) === String(boxId))?.name || `box ${boxId}`;
+  const p = loadProgress(state.data.boxName);
   state.done = p.done;
   const n = state.data.dividers.length;
   state.index = Math.min(Math.max(startAt != null ? startAt : p.index, 0), n - 1);
@@ -293,4 +328,7 @@ function route() {
   openBox(box, Number.isFinite(d) ? d - 1 : null);
 }
 window.addEventListener('hashchange', route);
-route();
+sync.load().then(() => {
+  $('durable-note').hidden = sync.isDurable();
+  route();
+});

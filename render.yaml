@@ -11,3 +11,7 @@ services:
         sync: false
       - key: APP_PASSCODE
         sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: DATA_REPO
+        sync: false

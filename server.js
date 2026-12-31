@@ -3,7 +3,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { listBoxes, getBins, exportBox } from './lib/cardchaos.js';
+import zlib from 'node:zlib';
+import { listBoxes, getBins, exportBox, exportAll } from './lib/cardchaos.js';
+import { buildInventory } from './lib/inventory.js';
+import { createPlan } from './lib/plans.js';
+import * as store from './lib/store.js';
 import { buildDividers } from './lib/dividers.js';
 import { resolveImages, cardKey } from './lib/scryfall.js';
 
@@ -15,6 +19,7 @@ const CACHE_MS = 2 * 60 * 1000;
 
 if (!process.env.CARDCHAOS_API_KEY) console.warn('Warning: CARDCHAOS_API_KEY is not set; API calls will fail.');
 if (!PASSCODE) console.warn('Warning: APP_PASSCODE is not set; anyone with the link can open the app.');
+if (!store.durable) console.warn('Note: GITHUB_TOKEN / DATA_REPO not set; progress is kept in a local folder only.');
 
 // ---- passcode login --------------------------------------------------------
 
@@ -51,9 +56,29 @@ const dividerCache = new Map(); // boxId -> { at, data }
 let exportChain = Promise.resolve(); // Card Chaos allows one export at a time per key
 
 function serialExport(boxId) {
-  const run = exportChain.then(() => exportBox(boxId));
+  return serial(() => exportBox(boxId));
+}
+function serial(fn) {
+  const run = exportChain.then(fn);
   exportChain = run.catch(() => {});
   return run;
+}
+
+// The whole inventory, for consolidation. One export of every card (~16 s),
+// cached for two minutes; concurrent callers share the same request.
+let inventory = null; // { at, data }
+let inventoryLoad = null;
+async function loadInventory(refresh) {
+  if (inventory && !refresh && Date.now() - inventory.at < CACHE_MS) return inventory.data;
+  inventoryLoad ||= (async () => {
+    const [boxes, records] = await Promise.all([listBoxes(), serial(exportAll)]);
+    const data = buildInventory(boxes, records);
+    inventory = { at: Date.now(), data };
+    return data;
+  })().finally(() => {
+    inventoryLoad = null;
+  });
+  return inventoryLoad;
 }
 
 const pickCard = (c) =>
@@ -163,6 +188,58 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { images: cards.map((c) => found.get(cardKey(c)) || null) });
     }
 
+    // ---- shared progress ----
+    if (p === '/api/state' && req.method === 'GET') return send(res, 200, await store.getState());
+    const sk = p.match(/^\/api\/state\/([^/]{1,300})$/);
+    if (sk && req.method === 'PUT') {
+      let key;
+      try {
+        key = decodeURIComponent(sk[1]);
+      } catch {}
+      if (!key || !/^[\w:.\- ]{1,100}$/.test(key)) return send(res, 400, { error: 'Bad key' });
+      let body;
+      try {
+        body = JSON.parse(await readBody(req, 3_000_000));
+      } catch (err) {
+        return send(res, 400, { error: err.message === 'Request too large' ? err.message : 'Expected JSON' });
+      }
+      return send(res, 200, { rev: await store.setKey(key, body?.value ?? null) });
+    }
+
+    // ---- consolidation on live data ----
+    if (p === '/api/inventory' && req.method === 'GET') {
+      const inv = await loadInventory(url.searchParams.has('refresh'));
+      return send(res, 200, { fetchedAt: inv.fetchedAt, cardCount: inv.cards.length, boxes: inv.boxes });
+    }
+    if (p === '/api/plans' && req.method === 'POST') {
+      let body;
+      try {
+        body = JSON.parse(await readBody(req));
+      } catch {
+        return send(res, 400, { error: 'Expected JSON' });
+      }
+      const inv = await loadInventory(false);
+      let made;
+      try {
+        made = await createPlan(inv, body?.mode === 'empty' ? 'empty' : 'pack', String(body?.box || ''));
+      } catch (err) {
+        return send(res, 400, { error: err.message });
+      }
+      if (made.csvGz) await store.putFile('consolidate.csv.gz', made.csvGz);
+      const rev = await store.setKey('consolidate', made.saved);
+      return send(res, 200, { rev, value: made.saved });
+    }
+    if (p === '/api/plans/csv' && req.method === 'GET') {
+      const st = await store.getState();
+      const saved = st.keys.consolidate?.value;
+      const gz = saved?.csvName && (await store.getFile('consolidate.csv.gz'));
+      if (!gz) return send(res, 404, 'No CSV for the current plan', 'text/plain');
+      const name = saved.csvName.replace(/["\\\r\n]/g, '');
+      return send(res, 200, zlib.gunzipSync(gz), 'text/csv; charset=utf-8', {
+        'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      });
+    }
+
     const m = p.match(/^\/api\/boxes\/(\d+)\/dividers$/);
     if (m && req.method === 'GET') {
       return send(res, 200, await boxDividers(m[1], url.searchParams.has('refresh')));
@@ -180,3 +257,12 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => console.log(`Divider Helper listening on http://localhost:${PORT}`));
+
+// Render stops idle instances with SIGTERM: save any pending progress first.
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, async () => {
+    const timeout = new Promise((r) => setTimeout(r, 8000));
+    await Promise.race([store.flush().catch((err) => console.error('Final save failed:', err.message)), timeout]);
+    process.exit(0);
+  });
+}

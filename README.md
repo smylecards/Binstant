@@ -33,11 +33,14 @@ plus a few emblems and odd tokens, show their name and set without a picture.
 Placed marks are stored in the browser on each device, per box. Use
 **⋯ → Clear progress for this box** to start over.
 
-## Consolidating a box (CSV)
+## Consolidating a box
 
-**Consolidate** on the box list opens a page for packing a box tighter, from a
-Card Chaos CSV export. The file is read in the browser and never uploaded. Only
-card names, sets and numbers are sent to the server to look up images.
+**Consolidate** on the box list loads every card live from Card Chaos (one
+export, about 20 seconds, cached for two minutes; **⟳ Refresh** reloads it).
+After you import one of the app's CSVs into Card Chaos, refresh to see the
+boxes as they are now. The server rebuilds Card Chaos's CSV export from the
+live data: same columns, and Card Order running across the inventory by box
+name, bin and entry order.
 
 Pick a box and the app makes the same plan as the Excel backfill sheet. With
 N cards and bins of 50, it keeps ceil(N / 50) bins: all full except the last,
@@ -64,15 +67,13 @@ The middle button marks or unmarks a step without moving.
 
 On the last step, **Finish ✓** opens a "Box consolidated" screen with the CSV
 download and **Consolidate another box**. Finished boxes are marked "✓ done" in
-the box list until you load a CSV exported after the move.
+the box list until Card Chaos is updated to match.
 
-Progress, and the plan itself, are saved on the device, so you can reload or
-come back later without the CSV. Afterwards, update Card Chaos to match before
-placing the dividers.
+Afterwards, import the CSV into Card Chaos before placing the dividers.
 
 ### Empty a box
 
-After loading the CSV, switch to **Empty a box** to clear one box out entirely,
+Switch to **Empty a box** to clear one box out entirely,
 usually the least full one (it's listed first). Each of its bins moves as a
 whole stack, never split:
 
@@ -87,12 +88,42 @@ card. **Download moved cards CSV** gives a row for each moved card with Box,
 Bin, Column, Row and Location updated and the old location added. Card Order is
 left unchanged.
 
+## Progress on every device
+
+Plans and progress (consolidation steps and placed dividers) are saved on the
+server, not in the browser. Start on the computer and pick up on the phone: an
+open page also follows changes made on another device within a few seconds.
+
+On Render's free plan the server's disk is wiped whenever it sleeps or
+redeploys, so progress is saved to a **private GitHub repository** instead:
+
+1. On GitHub, create a new **private** repository, for example
+   `binstant-data`. Leave it empty or add a README; either works.
+2. Create a fine-grained token at GitHub → Settings → Developer settings →
+   Personal access tokens → Fine-grained tokens → **Generate new token**:
+   - Repository access: **Only select repositories** → the data repository.
+   - Permissions: **Contents → Read and write**.
+   - Expiration: whatever you're comfortable with (renew it when it expires).
+3. On Render, open the service → **Environment** and add:
+   - `GITHUB_TOKEN`: the token.
+   - `DATA_REPO`: `your-github-name/binstant-data`.
+
+   Save; Render redeploys.
+
+Until both are set, a yellow note at the top of the pages says progress only
+lasts until the server restarts. The repository gets `state.json` (progress)
+and `consolidate.csv.gz` (the current plan's CSV). Changes are saved within a
+couple of seconds, and on shutdown.
+
 ## Settings (environment variables)
 
 | Name | Required | What it is |
 |---|---|---|
 | `CARDCHAOS_API_KEY` | yes | Your Card Chaos API key. The app only reads (GET). A read-only key is best. |
 | `APP_PASSCODE` | strongly recommended | Passcode asked for once per device. Without it, anyone with the link can see your inventory. |
+| `GITHUB_TOKEN` | recommended on Render | Fine-grained token with Contents read/write on the data repository. |
+| `DATA_REPO` | recommended on Render | The private data repository, as `owner/name`. |
+| `DATA_DIR` | no | Without the two above, progress is kept in this folder. Defaults to `./data`. |
 | `PORT` | no | Set automatically by most hosts. Defaults to 3000. |
 | `CARDCHAOS_BASE_URL` | no | Defaults to `https://cardchaos.klindel.com/api/v1`. |
 

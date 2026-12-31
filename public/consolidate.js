@@ -1,18 +1,14 @@
-// Consolidation walk-through: upload a Card Chaos CSV, pick a box, then step
-// through pulling cards from the back bins and backfilling the earlier bins.
-import { parseCSV, rowsToCards, summarizeBoxes, buildPlan, adjustedBoxRows, toCSV, buildEmptyBoxPlan, movedCardsRows } from './consolidate-plan.js';
+// Consolidation walk-through on live Card Chaos data: pick a box, and the
+// server plans it. Then step through it; progress is shared by every device.
+import * as sync from './sync.js';
 
 const $ = (id) => document.getElementById(id);
-const STORE = 'dh:v1:consolidate';
-const FINISHED = 'dh:v1:consolidated'; // { [box]: { at, total, keep } } for packed boxes
-const EMPTIED = 'dh:v1:emptied'; // { [box]: { at, moved } }
+const PLAN = 'consolidate'; // the plan being worked on (one at a time)
+const FINISHED = 'finished'; // { [box]: { at, total, keep } } for packed boxes
+const EMPTIED = 'emptied'; // { [box]: { at, moved } }
 
-const VERSION = 2;
-let allCards = null; // parsed CSV, in memory only
-let parsed = null; // { rows, header, col } for writing the updated CSV
-let fileName = '';
-let csvInMemory = null; // fallback when the updated CSV is too big to save
-// saved: { version, plan, steps, images, done: [], index, fileName, csv, savedAt }
+let inventory = null; // { fetchedAt, cardCount, boxes } from /api/inventory
+// saved: { version, id, mode, plan, steps, images, done: [], index, source, csvName }
 let saved = null;
 let mode = 'pack'; // box list mode: 'pack' one box tighter, or 'empty' one box into the others
 
@@ -30,41 +26,32 @@ function loading(text) {
   if (text) $('loading-text').textContent = text;
 }
 function persist() {
-  if (!saved) return;
-  saved.savedAt = Date.now();
-  try {
-    localStorage.setItem(STORE, JSON.stringify(saved));
-  } catch (err) {
-    // most likely over the storage quota: keep the CSV in memory only
-    if (saved.csv) {
-      csvInMemory = saved.csv;
-      saved.csv = null;
-      try { localStorage.setItem(STORE, JSON.stringify(saved)); return; } catch {}
-    }
-    console.warn('Could not save progress', err);
-  }
+  if (saved) sync.set(PLAN, saved);
 }
 
-const isComplete = () => !!saved && saved.done.length >= saved.steps.length;
-function finishedBoxes(key = FINISHED) {
-  try {
-    return JSON.parse(localStorage.getItem(key) || '{}');
-  } catch {
-    return {};
+async function api(path, options) {
+  const res = await fetch(path, { ...options, headers: { Accept: 'application/json', ...(options?.headers || {}) } });
+  if (res.status === 401) {
+    location.reload();
+    throw new Error('Not signed in');
   }
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `Request failed (${res.status})`);
+  return body;
 }
+
+const when = (iso) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+const isComplete = () => !!saved && saved.done.length >= saved.steps.length;
+const finishedBoxes = (key = FINISHED) => sync.get(key) || {};
 const isEmptyMode = () => saved?.mode === 'empty';
 const shortDate = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
 // ---- 1. upload + box list ------------------------------------------------------------
 
 function showResume() {
-  try {
-    saved = JSON.parse(localStorage.getItem(STORE) || 'null');
-  } catch {
-    saved = null;
-  }
-  if (saved && saved.version !== VERSION) saved = null; // plan saved by an older version
+  saved = sync.get(PLAN);
+  if (saved && !Array.isArray(saved.steps)) saved = null;
   $('resume').hidden = !saved;
   if (saved) {
     const done = isComplete();
@@ -72,7 +59,7 @@ function showResume() {
     $('resume-title').textContent = done ? `${what} ✓ complete` : what;
     $('resume-sub').textContent = done
       ? `Download its ${isEmptyMode() ? 'moved cards' : 'updated'} CSV, or pick the next box below.`
-      : `${saved.done.length} of ${saved.steps.length} steps done · from ${saved.fileName || 'CSV'}`;
+      : `${saved.done.length} of ${saved.steps.length} steps done${saved.source ? ` · planned ${when(saved.source)}` : ''}`;
     $('resume-btn').textContent = done ? 'View' : 'Resume';
     $('discard-btn').textContent = done ? 'Clear' : 'Discard';
   }
@@ -81,44 +68,41 @@ function showResume() {
 $('resume-btn').addEventListener('click', () => (isComplete() ? showFinish() : openWalk(saved.index)));
 $('discard-btn').addEventListener('click', () => {
   if (!isComplete() && !confirm(`Discard the saved plan for box ${saved.plan.box}?`)) return;
-  localStorage.removeItem(STORE);
+  sync.set(PLAN, null);
   saved = null;
   showResume();
 });
 
-$('file').addEventListener('change', async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  fileName = file.name;
-  $('file-label').textContent = file.name;
-  $('file-status').textContent = 'Reading…';
+// The live inventory from Card Chaos (cached on the server for two minutes).
+async function loadInventory(refresh = false) {
   $('csv-boxes').innerHTML = '';
-  await new Promise((r) => setTimeout(r, 30)); // let the status paint
+  $('mode-tabs').hidden = true;
+  $('refresh-btn').disabled = true;
+  $('file-status').textContent = 'Loading every card from Card Chaos… this takes about 20 seconds.';
   try {
-    const rows = parseCSV(await file.text());
-    const { cards, missing, header, col } = rowsToCards(rows);
-    if (missing.length) throw new Error(`The file is missing these columns: ${missing.join(', ')}`);
-    if (!cards.length) throw new Error('No card rows found.');
-    allCards = cards;
-    parsed = { rows, header, col };
+    inventory = await api(`/api/inventory${refresh ? '?refresh=1' : ''}`);
     $('mode-tabs').hidden = false;
-    renderBoxes(summarizeBoxes(cards));
+    $('inv-status').textContent = `${plural(inventory.cardCount, 'card')} in ${plural(inventory.boxes.length, 'box', 'boxes')} · Card Chaos as of ${when(inventory.fetchedAt)}`;
+    renderBoxes(inventory.boxes);
   } catch (err) {
-    $('file-status').textContent = err.message;
+    $('file-status').textContent = `Couldn't load the inventory: ${err.message}`;
+  } finally {
+    $('refresh-btn').disabled = false;
   }
-});
+}
+$('refresh-btn').addEventListener('click', () => loadInventory(true));
 
 for (const tab of document.querySelectorAll('#mode-tabs button')) {
   tab.addEventListener('click', () => {
     mode = tab.dataset.mode;
     for (const t of document.querySelectorAll('#mode-tabs button')) t.setAttribute('aria-pressed', String(t === tab));
-    if (allCards) renderBoxes(summarizeBoxes(allCards));
+    if (inventory) renderBoxes(inventory.boxes);
   });
 }
 
 function renderBoxes(boxes) {
   if (mode === 'empty') return renderEmptyBoxes(boxes);
-  $('file-status').textContent = `${plural(allCards.length, 'card')} in ${plural(boxes.length, 'box', 'boxes')}. Pack a box: fill its bins from the back so the free bins end up at the end.`;
+  $('file-status').textContent = 'Pack a box: fill its bins from the back so the free bins end up at the end.';
   const list = $('csv-boxes');
   list.innerHTML = '';
   const finished = finishedBoxes();
@@ -127,7 +111,7 @@ function renderBoxes(boxes) {
     const btn = document.createElement('button');
     btn.innerHTML = '<span class="bn"></span><span class="bc"></span><span class="bp"></span>';
     btn.querySelector('.bn').textContent = b.name;
-    btn.querySelector('.bc').textContent = `${b.count.toLocaleString()} cards · ${b.notFull} bins not full`;
+    btn.querySelector('.bc').textContent = `${b.count.toLocaleString()} cards · ${plural(b.notFull, 'bin')} not full`;
     const bp = btn.querySelector('.bp');
     if (finished[b.name] && b.freed > 0) {
       // finished here, but this CSV is from before the move
@@ -137,7 +121,7 @@ function renderBoxes(boxes) {
       bp.textContent = `frees ${b.freed}`;
       bp.classList.add('started');
     } else bp.textContent = 'packed';
-    btn.addEventListener('click', () => makePlan(b.name));
+    btn.addEventListener('click', () => requestPlan('pack', b.name));
     li.append(btn);
     list.append(li);
   }
@@ -163,7 +147,7 @@ function renderEmptyBoxes(boxes) {
       bp.textContent = 'least full';
       bp.classList.add('started');
     } else bp.textContent = '›';
-    btn.addEventListener('click', () => makeEmptyPlan(b.name));
+    btn.addEventListener('click', () => requestPlan('empty', b.name));
     li.append(btn);
     list.append(li);
   });
@@ -176,46 +160,35 @@ function confirmReplace(label) {
   return !unfinished || confirm(`${isEmptyMode() ? 'Emptying' : 'Box'} ${saved.plan.box} isn't finished (${saved.done.length} of ${saved.steps.length} steps done). Replace it with ${label}?`);
 }
 
-async function makeEmptyPlan(boxName) {
-  if (!confirmReplace(`emptying box ${boxName}`)) return;
-  let plan;
+// The server builds the plan from live data and saves it for every device.
+async function requestPlan(planMode, boxName) {
+  if (!confirmReplace(`${planMode === 'empty' ? 'emptying box' : 'box'} ${boxName}`)) return;
+  loading(`Planning ${boxName}…`);
   try {
-    plan = buildEmptyBoxPlan(allCards, boxName);
+    const { rev, value } = await api('/api/plans', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: planMode, box: boxName }),
+    });
+    sync.accept(PLAN, value, rev);
+    saved = value;
   } catch (err) {
     alert(err.message);
     return;
+  } finally {
+    loading(null);
   }
-  const steps = plan.moves.map((m) => ({
-    id: `m${m.from}`, kind: 'move', from: m.from, toBox: m.toBox, toBin: m.toBin, toHave: m.toHave, count: m.count,
-    after: slim(m.after),
-    top: { card: slim(m.firstCard), copies: m.firstCopies, label: `First card of bin ${m.from}` },
-    bottom: { card: slim(m.lastCard), copies: m.lastCopies, label: `Last card of bin ${m.from}` },
-  }));
-  const summary = {
-    box: plan.box, total: plan.total, stacks: plan.stacks, moved: plan.moved, stays: plan.stays,
-    toBoxes: plan.toBoxes, unplaced: plan.unplaced, intoPartial: plan.moves.filter((m) => m.toHave > 0).length,
-  };
-  let csv = null;
-  try {
-    csv = toCSV(movedCardsRows(parsed.rows, parsed.header, parsed.col, plan, allCards));
-  } catch (err) {
-    console.warn('Could not build the moved cards CSV', err);
-  }
-  csvInMemory = null;
-  saved = { version: VERSION, mode: 'empty', plan: summary, steps, images: {}, done: [], index: 0, fileName, csv };
-  persist();
   renderSummary();
   show('summary-view');
-  fetchImages();
+  fetchImages(); // only if the server couldn't find some
 }
 
 function renderEmptySummary(add) {
   const p = saved.plan;
   $('summary-title').textContent = `Empty box ${p.box}`;
-  const csv = saved.csv || csvInMemory;
   $('download-btn').textContent = 'Download moved cards CSV';
-  $('download-btn').hidden = !csv || !p.moved;
-  $('download-note').hidden = !!csv || !p.moved;
+  $('download-btn').hidden = !saved.csvName || !p.moved;
+  $('download-note').hidden = !!saved.csvName || !p.moved;
   $('start-btn').textContent = 'Start moving';
   $('start-btn').hidden = !p.moved;
   if (!p.moved) {
@@ -229,62 +202,6 @@ function renderEmptySummary(add) {
   const rows = p.toBoxes.map((b) => `<li><b>${b.name}</b>: ${plural(b.stacks, 'stack')}, ${b.cards.toLocaleString()} cards</li>`).join('');
   add(`Into ${plural(p.toBoxes.length, 'box', 'boxes')}, one at a time:<ul class="dest-list">${rows}</ul>`);
   add('<span class="muted">Afterwards, update Card Chaos with the moved cards CSV before placing dividers.</span>');
-}
-
-async function makePlan(boxName) {
-  if (!confirmReplace(`box ${boxName}`)) return;
-  let plan;
-  try {
-    plan = buildPlan(allCards, boxName);
-  } catch (err) {
-    alert(err.message);
-    return;
-  }
-  const steps = [];
-  for (const p of plan.pulls.filter((x) => !x.all)) {
-    steps.push({
-      id: `p${p.bin}`, kind: 'pull', bin: p.bin, all: p.all, count: p.count, binCount: p.binCount,
-      stackFrom: p.stackFrom, stackTo: p.stackTo,
-      top: p.all ? { card: slim(p.firstCard), copies: p.firstCopies, label: `First card of bin ${p.bin}` }
-        : { card: slim(p.staysLast), copies: 0, label: `Last card that stays in bin ${p.bin}` },
-      bottom: p.all ? { card: slim(p.lastCard), copies: p.lastCopies, label: `Last card of bin ${p.bin}` }
-        : { card: slim(p.firstCard), copies: p.firstCopies, label: p.count === 1 ? 'Card to take' : 'First card to take' },
-    });
-  }
-  const whole = plan.pulls.filter((x) => x.all);
-  if (whole.length) {
-    steps.push({
-      id: 'pull-list', kind: 'pull-list', afterPartial: steps.length > 0,
-      bins: whole.map((p) => ({ bin: p.bin, count: p.count })),
-      count: whole.reduce((n, p) => n + p.count, 0),
-      stackFrom: whole[0].stackFrom, stackTo: whole[whole.length - 1].stackTo,
-    });
-  }
-  plan.fills.forEach((f, i) => {
-    steps.push({
-      id: `f${f.bin}`, kind: 'fill', bin: f.bin, count: f.count, have: f.have, first: i === 0,
-      stackFrom: f.stackFrom, stackTo: f.stackTo, after: slim(f.afterCard), sameCard: f.sameCard,
-      top: { card: slim(f.lastCard), copies: f.lastCopies, label: f.count === 1 ? `Card to add to bin ${f.bin}` : `Last card to add to bin ${f.bin}` },
-      bottom: f.nextCard ? { card: slim(f.nextCard), copies: f.nextCopies, label: `First card for bin ${f.nextBin}` } : null,
-    });
-  });
-  const summary = {
-    box: plan.box, total: plan.total, capacity: plan.capacity, keep: plan.keep, lastBinTarget: plan.lastBinTarget,
-    usedBinsBefore: plan.usedBinsBefore, freedBins: plan.freedBins, stackSize: plan.stackSize,
-    pullBins: plan.pulls.length, fillBins: plan.fills.length, fullAlready: plan.fullAlready,
-  };
-  let csv = null;
-  try {
-    csv = toCSV(adjustedBoxRows(parsed.rows, parsed.header, parsed.col, plan));
-  } catch (err) {
-    console.warn('Could not build the updated CSV', err);
-  }
-  csvInMemory = null;
-  saved = { version: VERSION, mode: 'pack', plan: summary, steps, images: {}, done: [], index: 0, fileName, csv };
-  persist();
-  renderSummary();
-  show('summary-view');
-  fetchImages(); // in the background
 }
 
 function renderSummary() {
@@ -303,9 +220,8 @@ function renderSummary() {
   $('start-btn').textContent = 'Start step 1';
   const lastNote = p.lastBinTarget === p.capacity ? `all ${p.keep} full` : `${p.keep - 1} full + ${p.lastBinTarget} in bin ${p.keep}`;
   add(`<b>${p.total.toLocaleString()}</b> cards fit in <b>${p.keep}</b> bins (${lastNote}).`);
-  const csv = saved.csv || csvInMemory;
-  $('download-btn').hidden = !csv || !p.stackSize;
-  $('download-note').hidden = !!csv || !p.stackSize;
+  $('download-btn').hidden = !saved.csvName || !p.stackSize;
+  $('download-note').hidden = !!saved.csvName || !p.stackSize;
   if (!p.stackSize) {
     add('This box is already packed. Nothing to move.');
     $('start-btn').hidden = true;
@@ -327,17 +243,13 @@ $('summary-back').addEventListener('click', () => {
 });
 $('start-btn').addEventListener('click', () => openWalk(saved.index));
 $('download-btn').addEventListener('click', () => {
-  const csv = saved.csv || csvInMemory;
-  if (!csv) return;
-  const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
+  if (!saved?.csvName) return;
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  const day = new Date().toISOString().slice(0, 10);
-  a.download = `${saved.plan.box} ${isEmptyMode() ? 'moved cards' : 'consolidated'} ${day}.csv`;
+  a.href = `/api/plans/csv?plan=${encodeURIComponent(saved.id || '')}`;
+  a.download = saved.csvName;
   document.body.append(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
 });
 
 // Scryfall images for every card the walk shows, fetched in chunks.
@@ -545,13 +457,12 @@ function showFinish() {
   if (isEmptyMode()) return showEmptyFinish();
   const finished = finishedBoxes();
   finished[p.box] = { at: finished[p.box]?.at || Date.now(), total: p.total, keep: p.keep };
-  localStorage.setItem(FINISHED, JSON.stringify(finished));
+  sync.set(FINISHED, finished);
   $('finish-title').textContent = `Box ${p.box} consolidated ✓`;
   $('finish-download').textContent = 'Download updated CSV';
   const lastNote = p.lastBinTarget === p.capacity ? `all ${p.keep} full` : `${p.keep - 1} full + ${p.lastBinTarget} in bin ${p.keep}`;
   $('finish-text').textContent = `${p.total.toLocaleString()} cards now in ${p.keep} bins (${lastNote}).${p.freedBins ? ` Bins ${p.keep + 1}–${p.usedBinsBefore} are free.` : ''}`;
-  const csv = saved.csv || csvInMemory;
-  $('finish-download').hidden = !csv;
+  $('finish-download').hidden = !saved.csvName;
   show('finish-view');
 }
 
@@ -559,24 +470,23 @@ function showEmptyFinish() {
   const p = saved.plan;
   const emptied = finishedBoxes(EMPTIED);
   emptied[p.box] = { at: emptied[p.box]?.at || Date.now(), moved: p.moved };
-  localStorage.setItem(EMPTIED, JSON.stringify(emptied));
+  sync.set(EMPTIED, emptied);
   $('finish-title').textContent = p.stays ? `Box ${p.box} mostly emptied ✓` : `Box ${p.box} emptied ✓`;
   const into = p.toBoxes.map((b) => `${b.name} (${b.stacks})`).join(', ');
   $('finish-text').textContent = `${p.moved.toLocaleString()} cards moved into ${into}.${p.stays ? ` ${p.stays} cards stay in bins ${p.unplaced.map((u) => u.bin).join(', ')}.` : ''}`;
   $('finish-download').textContent = 'Download moved cards CSV';
-  $('finish-download').hidden = !(saved.csv || csvInMemory);
+  $('finish-download').hidden = !saved.csvName;
   show('finish-view');
 }
 
 $('finish-download').addEventListener('click', () => $('download-btn').click());
 $('finish-steps').addEventListener('click', () => openWalk(saved.index));
 $('finish-next').addEventListener('click', () => {
-  localStorage.removeItem(STORE);
+  sync.set(PLAN, null);
   saved = null;
-  csvInMemory = null;
   showResume();
   show('setup-view');
-  if (allCards) renderBoxes(summarizeBoxes(allCards));
+  if (inventory) renderBoxes(inventory.boxes);
   window.scrollTo(0, 0);
 });
 
@@ -640,4 +550,31 @@ $('menu').addEventListener('close', () => {
   }
 });
 
-showResume();
+// Progress made on another device: follow it.
+sync.onChange((keys) => {
+  if (keys.includes(PLAN)) {
+    const remote = sync.get(PLAN);
+    const same = remote && saved && remote.id === saved.id;
+    const onSetup = !$('setup-view').hidden;
+    if (same) {
+      const delta = remote.index - saved.index;
+      saved = remote;
+      if (!$('walk-view').hidden) render(delta);
+      else if (!$('summary-view').hidden) renderSummary();
+    } else {
+      saved = remote && Array.isArray(remote.steps) ? remote : null;
+      if (!onSetup && saved) {
+        renderSummary();
+        show('summary-view');
+      } else if (!onSetup) show('setup-view');
+    }
+    showResume();
+  }
+  if ((keys.includes(FINISHED) || keys.includes(EMPTIED)) && inventory && !$('setup-view').hidden) renderBoxes(inventory.boxes);
+});
+
+sync.load().then(() => {
+  $('durable-note').hidden = sync.isDurable();
+  showResume();
+  loadInventory();
+});
