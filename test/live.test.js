@@ -6,6 +6,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import zlib from 'node:zlib';
 import { recordsToRows, buildInventory, HEADER } from '../lib/inventory.js';
+import { parseCSV } from '../public/consolidate-plan.js';
 import { createPlan, checkPlan, precheckPlan } from '../lib/plans.js';
 
 const boxes = [
@@ -48,7 +49,8 @@ test('plans built from live data carry steps, images and a CSV', async () => {
   assert.equal(pack.saved.images[`Set|1|${pack.saved.steps.at(-1).top.card.name}`], `img:${pack.saved.steps.at(-1).top.card.name}`);
   const csv = zlib.gunzipSync(pack.csvGz).toString('utf8');
   assert.ok(csv.startsWith('\ufeffCard Name,'));
-  assert.match(pack.saved.csvName, /^A 1 consolidated \d{4}-\d{2}-\d{2}\.csv$/);
+  assert.match(pack.saved.csvName, /^Inventory after packing A 1 \d{4}-\d{2}-\d{2}\.csv$/);
+  assert.deepEqual(pack.saved.cardChaos.rebuild, []); // the import replaces the packed box
 
   const empty = await createPlan(inv, 'empty', '', { resolve });
   assert.equal(empty.saved.mode, 'empty');
@@ -56,7 +58,7 @@ test('plans built from live data carry steps, images and a CSV', async () => {
   assert.equal(empty.saved.steps[0].kind, 'move');
   assert.deepEqual([empty.saved.steps[0].fromBox, empty.saved.steps[0].toBox, empty.saved.steps[0].toBin], ['B 2', 'A 1', 5]);
   assert.deepEqual(empty.saved.plan.emptied.map((b) => b.name), ['B 2']);
-  assert.match(empty.saved.csvName, /^Free space moves /);
+  assert.match(empty.saved.csvName, /^Inventory after free space moves /);
 });
 
 async function freshStore(env) {
@@ -191,15 +193,25 @@ test('free space import CSV brings back what stays in recreated boxes, and the c
   fill('T 3', 1, 5);
   const inv = buildInventory(three, records);
   const resolve = async () => new Map();
-  const { saved, csvGz } = await createPlan(inv, 'empty', '', { resolve });
+  const { saved, csvGz, idsGz } = await createPlan(inv, 'empty', '', { resolve });
   // by bins in use: S (3, no gap), K (2, gap at bin 2), T (1). T's one stack
   // fills K's gap, so T is emptied and nothing else moves
   assert.deepEqual(saved.steps.map((x) => [x.fromBox, x.from, x.toBox, x.toBin]), [['T 3', 1, 'K 1', 2]]);
   assert.deepEqual(saved.cardChaos.rebuild.map((b) => [b.name, b.stays, b.settings.maxSize]), [['T 3', 0, 150]]);
-  assert.equal(saved.cardChaos.importRows, 5);
+  assert.equal(saved.cardChaos.importRows, 135); // the whole inventory
   assert.deepEqual(saved.expected, { 'T 3': {}, 'K 1': { 1: 50, 2: 5, 3: 50 } });
-  const csv = zlib.gunzipSync(csvGz).toString('utf8').trim().split('\r\n');
-  assert.equal(csv.length, 6); // header + 5 moved cards
+  const csv = parseCSV(zlib.gunzipSync(csvGz).toString('utf8').replace(/^\ufeff/, ''));
+  assert.equal(csv.length, 136);
+  const h = csv[0];
+  const at = (name) => h.indexOf(name);
+  // K's bin 2 now holds T's five cards, right after K bin 1, with Card Order renumbered
+  const k2 = csv.filter((r) => r[at('Box')] === 'K 1' && r[at('Bin')] === '2');
+  assert.deepEqual(k2.map((r) => r[0]), ['T 3-1-0', 'T 3-1-1', 'T 3-1-2', 'T 3-1-3', 'T 3-1-4']);
+  assert.deepEqual(k2.map((r) => r[at('Card Order')]), ['51', '52', '53', '54', '55']);
+  assert.equal(k2[0][at('Location')], 'C1-R1-K 1-B2');
+  assert.equal(k2[0][at('Previous Location')], 'C1-R1-T 3-B1');
+  assert.equal(csv.filter((r) => r[at('Box')] === 'T 3').length, 0);
+  assert.deepEqual(csv.slice(1).map((r) => r[at('Card Order')]), csv.slice(1).map((_, i) => String(i + 1)));
 
   // before the Card Chaos update: T still has its card, K's bin 2 is empty
   let check = checkPlan(saved, inv);
@@ -209,6 +221,13 @@ test('free space import CSV brings back what stays in recreated boxes, and the c
   const after = records.map((r) => (r.box_name === 'T 3' ? { ...r, box_name: 'K 1', bin_number: 2 } : r));
   check = checkPlan(saved, buildInventory(three, after));
   assert.equal(check.ok, true);
+  assert.equal(check.totalNow, check.totalBefore);
+
+  // confirming after T was already deleted: says so instead of raising alarm
+  const ids = JSON.parse(zlib.gunzipSync(idsGz).toString('utf8'));
+  const pre = precheckPlan(saved, buildInventory(three, records.filter((r) => r.box_name !== 'T 3')), ids);
+  assert.equal(pre.ok, false);
+  assert.equal(pre.alreadyDeleted, true);
 });
 
 test('a box that gives up only some bins comes back whole in the CSV, each card once', async () => {
@@ -243,24 +262,46 @@ test('before deleting, the CSV is compared card for card with the boxes to delet
   const { saved, idsGz } = await createPlan(inv, 'empty', '', { resolve: async () => new Map() });
   const ids = JSON.parse(zlib.gunzipSync(idsGz).toString('utf8'));
   assert.equal(ids.plan, saved.id);
-  assert.deepEqual(saved.cardChaos.before, { total: 165, boxes: [{ name: 'B', count: 15 }] });
+  assert.deepEqual(saved.cardChaos.before, { total: 165 });
+  assert.deepEqual(saved.cardChaos.rebuild, []); // B keeps 7 cards, so the import replaces it
 
   let pre = precheckPlan(saved, inv, ids);
   assert.equal(pre.ok, true);
-  assert.equal(pre.csvRows, 15);
-  assert.equal(pre.liveTotal, 15);
+  assert.equal(pre.csvRows, 165);
+  assert.equal(pre.liveTotal, 165);
 
   // one card sold from B, one new card added to B
   const sold = records.find((r) => r.box_name === 'B');
   const changed = records.filter((r) => r !== sold).concat([{ ...rec('B', 1, 'New Card'), id: 999 }]);
   pre = precheckPlan(saved, buildInventory(two, changed), ids);
   assert.equal(pre.ok, false);
-  assert.equal(pre.liveTotal, 15); // same count, different cards: still caught
+  assert.equal(pre.liveTotal, 165); // same count, different cards: still caught
   assert.deepEqual(pre.missing.map((c) => c.name), [sold.card_name]);
   assert.deepEqual(pre.extra.map((c) => c.name), ['New Card']);
 
-  // after B was deleted: everything missing
+  // B deleted by mistake: B isn't a box to delete here, so it's flagged
   pre = precheckPlan(saved, buildInventory(two, records.filter((r) => r.box_name !== 'B')), ids);
-  assert.equal(pre.liveTotal, 0);
   assert.equal(pre.missingCount, 15);
+  assert.equal(pre.alreadyDeleted, false);
+});
+
+test('store reads files over 1 MB from GitHub through the blob API', async () => {
+  const big = Buffer.alloc(1_500_000, 7);
+  const server = http.createServer(async (req, res) => {
+    for await (const _ of req);
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url.includes('/contents/consolidate.csv.gz')) return res.end(JSON.stringify({ sha: 'b1', encoding: 'none', content: '' }));
+    if (req.url.includes('/git/blobs/b1')) return res.end(JSON.stringify({ encoding: 'base64', content: big.toString('base64') }));
+    res.writeHead(404);
+    res.end('{}');
+  });
+  await new Promise((r) => server.listen(0, r));
+  try {
+    const store = await freshStore({ GITHUB_TOKEN: 'tok', DATA_REPO: 'me/data', GITHUB_API_URL: `http://localhost:${server.address().port}` });
+    const got = await store.getFile('consolidate.csv.gz');
+    assert.equal(got.length, big.length);
+    assert.ok(got.equals(big));
+  } finally {
+    server.close();
+  }
 });

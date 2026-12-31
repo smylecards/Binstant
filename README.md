@@ -91,30 +91,33 @@ stack's first and last card, with a note when you move on to the next box.
 
 ### Updating Card Chaos afterwards
 
-Card Chaos can't move cards, only add and delete them. So every box that a bin
-leaves is deleted and recreated empty, then the import CSV puts the cards
-back. The CSV has one row per card: every card that moved, at its new Box, Bin,
-Column, Row and Location, plus every card that stays in a recreated box. It
-also has an added "Previous Location" column. Card Order is left unchanged, and
-cost batches carry over through the Cost ID column. A packed box works the same
-way: the whole box is deleted, recreated and re-imported.
+Both kinds of plan download the **whole inventory as it will be after the
+moves**: one row per card, for a bulk import that replaces every box in the
+file with its rows. Moved cards have their new Box, Bin, Column, Row and
+Location, and the old location in an added "Previous Location" column. Rows run
+in box, bin and stack order, and Card Order is renumbered 1..N in that order,
+the way Card Chaos numbers its export. Cost batches carry over through the Cost
+ID column.
+
+A box left with no cards has no rows in the file, so the import can't clear
+it. Those boxes are deleted and recreated empty by hand.
 
 The finish screen has a checklist, shared across devices like the rest of the
 progress:
 
-1. Download the import CSV (before deleting anything).
-2. **Confirm the CSV**, just before deleting: reloads Card Chaos and checks
-   that the CSV's card count equals what Card Chaos has in the boxes about to be
-   deleted, and that they're the same cards as when the plan was made (by Card
-   Chaos card id). If anything was sold or added since, it names the cards; plan
-   again and download the new CSV before deleting.
-3. For each box listed: delete it, then create a new empty box with the same
-   name and the settings shown.
-4. Import the CSV.
+1. Download the inventory CSV.
+2. **Confirm the CSV**, just before changing anything: reloads Card Chaos and
+   checks that the CSV's card count equals the whole inventory's, and that it's
+   the same cards as when the plan was made (by Card Chaos card id). If anything
+   was sold or added since, it names the cards; plan again and download the new
+   CSV first.
+3. For each box that ends up empty: delete it, then create a new empty box with
+   the same name and the settings shown.
+4. Import the CSV as a bulk replace.
 5. **Check Card Chaos** reloads the live data and compares the card count of
-   every bin the plan touched, and the whole inventory's total with the total
-   when the plan was made. A box at twice the expected count usually wasn't
-   deleted first; zero means the import hasn't run.
+   every bin the plan touched, and the inventory total with the total when the
+   plan was made. A box at twice the expected count usually wasn't replaced;
+   zero means the import hasn't run.
 
 ## Progress on every device
 

@@ -203,7 +203,7 @@ async function requestPlan(planMode, boxName = '') {
 function renderEmptySummary(add) {
   const p = saved.plan;
   $('summary-title').textContent = 'Combine free space';
-  $('download-btn').textContent = 'Download import CSV';
+  $('download-btn').textContent = 'Download inventory CSV';
   $('download-btn').hidden = !saved.csvName || !p.moved;
   $('download-note').hidden = !!saved.csvName || !p.moved;
   $('start-btn').textContent = 'Start moving';
@@ -240,7 +240,7 @@ function renderSummary() {
   };
   if (isEmptyMode()) return renderEmptySummary(add);
   $('summary-title').textContent = `Box ${p.box}`;
-  $('download-btn').textContent = 'Download import CSV';
+  $('download-btn').textContent = 'Download inventory CSV';
   $('start-btn').textContent = 'Start step 1';
   const lastNote = p.lastBinTarget === p.capacity ? `all ${p.keep} full` : `${p.keep - 1} full + ${p.lastBinTarget} in bin ${p.keep}`;
   add(`<b>${p.total.toLocaleString()}</b> cards fit in <b>${p.keep}</b> bins (${lastNote}).`);
@@ -538,17 +538,15 @@ function settingsText(st) {
 function checklistItems() {
   const cc = saved.cardChaos;
   if (!cc) return [];
-  const names = cc.rebuild.map((b) => esc(b.name)).join(' and ');
-  const items = [{ key: 'download', html: '<b>Download the import CSV</b> before deleting anything, so nothing can be lost.' }];
+  const items = [{ key: 'download', html: `<b>Download the inventory CSV</b>: all ${plural(cc.importRows, 'card')}, with the moves applied.` }];
   items.push({
     key: 'precheck', auto: true, action: { label: 'Compare now', run: runPrecheck },
-    html: `<b>Confirm the CSV</b>: compares its ${plural(cc.importRows, 'card')} with the cards Card Chaos has in ${names} right now. Do this just before deleting.`,
+    html: `<b>Confirm the CSV</b>: compares its ${plural(cc.importRows, 'card')} with your whole Card Chaos inventory right now, card for card. Do this just before changing anything.`,
   });
   for (const b of cc.rebuild) {
-    const back = b.stays ? ` The import puts its ${b.stays.toLocaleString()} remaining cards back.` : '';
-    items.push({ key: `box:${b.name}`, html: `<b>Delete box ${esc(b.name)}</b>, then create a new empty box named <b>${esc(b.name)}</b> (${esc(settingsText(b.settings))}).${back}` });
+    items.push({ key: `box:${b.name}`, html: `<b>Delete box ${esc(b.name)}</b>, then create a new empty box named <b>${esc(b.name)}</b> (${esc(settingsText(b.settings))}). It has no cards in the CSV, so the import won\u2019t clear it.` });
   }
-  items.push({ key: 'import', html: `<b>Import the CSV</b> into Card Chaos (${plural(cc.importRows, 'card')}).` });
+  items.push({ key: 'import', html: `<b>Import the CSV</b> as a bulk replace (${plural(cc.importRows, 'card')}): every box in it is replaced with its rows.` });
   items.push({ key: 'check', auto: true, action: { label: 'Check now', run: runCheck }, html: '<b>Check Card Chaos</b>: reloads it and compares every bin the plan touched.' });
   return items;
 }
@@ -557,7 +555,8 @@ function ccPreview() {
   const cc = saved.cardChaos;
   if (!cc) return '';
   const names = cc.rebuild.map((b) => esc(b.name)).join(', ');
-  return `<span class="tag">After</span> In Card Chaos: download the CSV, confirm it matches, delete ${cc.rebuild.length === 1 ? 'box' : 'boxes'} ${names} and recreate ${cc.rebuild.length === 1 ? 'it' : 'them'} empty, then import the CSV (${plural(cc.importRows, 'card')}). The finish screen walks you through it.`;
+  const rebuild = cc.rebuild.length ? ` delete ${cc.rebuild.length === 1 ? 'box' : 'boxes'} ${names} and recreate ${cc.rebuild.length === 1 ? 'it' : 'them'} empty,` : '';
+  return `<span class="tag">After</span> In Card Chaos: download the inventory CSV (${plural(cc.importRows, 'card')}), confirm it matches,${rebuild} then bulk import it. The finish screen walks you through it.`;
 }
 
 function tick(key, value) {
@@ -607,14 +606,12 @@ const cardLine = (c) => `${esc(c.name)}${c.set ? ` (${esc(c.set)})` : ''} · ${e
 function precheckHtml() {
   const c = saved.precheck;
   if (!c) return '';
-  const counts = c.boxes.map((b) => `${esc(b.name)} ${b.now.toLocaleString()}`).join(' + ');
-  const sums = `CSV: <b>${c.csvRows.toLocaleString()}</b> cards. Card Chaos now: ${counts} = <b>${c.liveTotal.toLocaleString()}</b>.`;
-  if (c.ok) return `<div class="check-result ok">✓ They match, card for card. ${sums} Safe to delete.<div class="small">Compared ${when(c.at)}</div></div>`;
+  const sums = `CSV: <b>${c.csvRows.toLocaleString()}</b> cards. Card Chaos now: <b>${c.liveTotal.toLocaleString()}</b>.`;
+  if (c.ok) return `<div class="check-result ok">✓ They match, card for card. ${sums} Safe to go ahead.<div class="small">Compared ${when(c.at)}</div></div>`;
   const list = (title, n, cards) => (n ? `<p>${title} (${n.toLocaleString()}):</p><ul>${cards.map((x) => `<li>${cardLine(x)}</li>`).join('')}${n > cards.length ? `<li>and ${(n - cards.length).toLocaleString()} more</li>` : ''}</ul>` : '');
-  const allGone = c.liveTotal === 0;
-  const advice = allGone
-    ? 'Those boxes are already empty in Card Chaos, so this check only works before deleting. If you just deleted them, carry on with the import.'
-    : 'Card Chaos changed since this plan was made. <b>Don\u2019t delete yet</b>: go back to the box list, plan again, and download the new CSV.';
+  const advice = c.alreadyDeleted
+    ? 'The only cards missing are in the boxes you delete, so it looks like that\u2019s done. Nothing else changed: carry on with the import.'
+    : 'Card Chaos changed since this plan was made. <b>Don\u2019t delete or import yet</b>: go back to the box list, plan again, and download the new CSV.';
   return `<div class="check-result bad">They don\u2019t match. ${sums}${list('In the plan but no longer in Card Chaos (sold or removed?)', c.missingCount, c.missing)}${list('In Card Chaos but not in the plan (added since?)', c.extraCount, c.extra)}<p>${advice}</p><div class="small">Compared ${when(c.at)}</div></div>`;
 }
 

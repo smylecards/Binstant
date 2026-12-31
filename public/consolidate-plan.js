@@ -469,3 +469,62 @@ export function movedCardsRows(rows, header, col, plan, allCards) {
   }
   return out;
 }
+
+// The whole inventory as it will be after a plan, for a bulk import that
+// replaces every box in the file: every card once, moved cards at their new
+// Box, Bin, Column, Row and Location, in box, bin and stack order. Card Order
+// is renumbered 1..N in that order, the way Card Chaos numbers its export. An
+// added "Previous Location" column is filled in for cards that moved.
+// placements: Map(card -> { box, bin, rank }) for cards whose place or order changes.
+export function fullInventoryRows(rows, header, col, allCards, placements) {
+  const lower = header.map((h) => h.trim().toLowerCase());
+  const colIdx = lower.indexOf('column');
+  const rowIdx = lower.indexOf('row');
+  const place = new Map(); // where each box sits, from any of its cards
+  for (const c of allCards) {
+    if (place.has(c.box)) continue;
+    const r = rows[c.row];
+    place.set(c.box, { column: colIdx >= 0 ? r[colIdx] : '', row: rowIdx >= 0 ? r[rowIdx] : '' });
+  }
+  const entries = allCards.map((c) => {
+    const p = placements.get(c);
+    const box = p ? p.box : c.box;
+    const bin = p ? p.bin : c.bin;
+    return { c, box, bin, rank: p ? p.rank : c.order ?? c.row, moved: !!p && (box !== c.box || bin !== c.bin) };
+  });
+  const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+  entries.sort((a, b) => byName(a.box, b.box) || a.bin - b.bin || a.rank - b.rank || a.c.row - b.c.row);
+  const out = [[...header, 'Previous Location']];
+  entries.forEach((e, i) => {
+    const r = [...rows[e.c.row]];
+    while (r.length < header.length) r.push('');
+    const oldLoc = col.location >= 0 ? r[col.location] : `${e.c.box} bin ${e.c.bin}`;
+    if (col.order >= 0) r[col.order] = String(i + 1);
+    if (e.moved) {
+      const p = place.get(e.box) || { column: '', row: '' };
+      r[col.box] = e.box;
+      r[col.bin] = String(e.bin);
+      if (colIdx >= 0) r[colIdx] = p.column;
+      if (rowIdx >= 0) r[rowIdx] = p.row;
+      if (col.location >= 0) r[col.location] = `C${p.column}-R${p.row}-${e.box}-B${e.bin}`;
+    }
+    r.push(e.moved ? oldLoc : '');
+    out.push(r);
+  });
+  return out;
+}
+
+// Placements for fullInventoryRows from a packed box (buildPlan) ...
+export function packPlacements(plan) {
+  const m = new Map();
+  plan.finalOrder.forEach((e, i) => m.set(e.card, { box: plan.box, bin: e.bin, rank: i }));
+  return m;
+}
+// ... and from bin moves (buildFreeSpacePlan). A moved stack always lands in
+// an empty bin, so its own order is all that matters there.
+export function movePlacements(plan) {
+  const m = new Map();
+  let seq = 0;
+  for (const mv of plan.moves) for (const c of mv.cards) m.set(c, { box: mv.toBox, bin: mv.toBin, rank: seq++ });
+  return m;
+}
