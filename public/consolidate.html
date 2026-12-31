@@ -104,10 +104,16 @@
     <header class="bar"><h1 id="finish-title"></h1></header>
     <div class="summary">
       <div class="summary-row" id="finish-text"></div>
-      <div class="summary-row muted">Next: update Card Chaos with the updated CSV, then place the dividers with the divider walk.</div>
+      <div class="summary-row cc-box" id="cc-box">
+        <strong>Update Card Chaos</strong>
+        <ol id="cc-list" class="cc-list"></ol>
+        <div id="check-result" class="check-result" hidden></div>
+      </div>
+      <div class="summary-row muted" id="finish-after">Then place the dividers with the divider walk.</div>
     </div>
     <div class="summary-actions">
-      <button id="finish-download">Download updated CSV</button>
+      <button id="finish-download">Download import CSV</button>
+      <button id="check-btn">Check Card Chaos</button>
       <button id="finish-steps" class="ghost">Back to the steps</button>
       <button id="finish-next" class="primary">Consolidate another box</button>
     </div>

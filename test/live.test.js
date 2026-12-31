@@ -6,7 +6,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import zlib from 'node:zlib';
 import { recordsToRows, buildInventory, HEADER } from '../lib/inventory.js';
-import { createPlan } from '../lib/plans.js';
+import { createPlan, checkPlan } from '../lib/plans.js';
 
 const boxes = [
   { box_name: 'B 2', max_size: 250, bin_capacity: 50, num_rows: 5, box_row: null, box_column: null },
@@ -176,4 +176,58 @@ test('store reports the token expiry and save failures', async () => {
   } finally {
     server.close();
   }
+});
+
+test('free space import CSV brings back what stays in recreated boxes, and the check compares bins', async () => {
+  nextId = 1;
+  const three = [{ box_name: 'K 1', max_size: 150, bin_capacity: 50, num_rows: 3, box_row: null, box_column: null },
+    { box_name: 'S 2', max_size: 150, bin_capacity: 50, num_rows: 3, box_row: null, box_column: null },
+    { box_name: 'T 3', max_size: 150, bin_capacity: 50, num_rows: 3, box_row: null, box_column: null }];
+  const records = [];
+  const fill = (box, bin, n) => { for (let i = 0; i < n; i++) records.push(rec(box, bin, `${box}-${bin}-${i}`)); };
+  // K: bins 1, 3 (gap at 2). S: bins 1, 2, 3 partly. T: bin 1 only.
+  fill('K 1', 1, 50); fill('K 1', 3, 50);
+  fill('S 2', 1, 10); fill('S 2', 2, 10); fill('S 2', 3, 10);
+  fill('T 3', 1, 5);
+  const inv = buildInventory(three, records);
+  const resolve = async () => new Map();
+  const { saved, csvGz } = await createPlan(inv, 'empty', '', { resolve });
+  // by bins in use: S (3, no gap), K (2, gap at bin 2), T (1). T's one stack
+  // fills K's gap, so T is emptied and nothing else moves
+  assert.deepEqual(saved.steps.map((x) => [x.fromBox, x.from, x.toBox, x.toBin]), [['T 3', 1, 'K 1', 2]]);
+  assert.deepEqual(saved.cardChaos.rebuild.map((b) => [b.name, b.stays, b.settings.maxSize]), [['T 3', 0, 150]]);
+  assert.equal(saved.cardChaos.importRows, 5);
+  assert.deepEqual(saved.expected, { 'T 3': {}, 'K 1': { 1: 50, 2: 5, 3: 50 } });
+  const csv = zlib.gunzipSync(csvGz).toString('utf8').trim().split('\r\n');
+  assert.equal(csv.length, 6); // header + 5 moved cards
+
+  // before the Card Chaos update: T still has its card, K's bin 2 is empty
+  let check = checkPlan(saved, inv);
+  assert.equal(check.ok, false);
+  assert.deepEqual(check.boxes.find((b) => b.name === 'K 1').diffs, [{ bin: 2, expected: 5, actual: 0 }]);
+  // after: the five cards are in K bin 2 and T is empty
+  const after = records.map((r) => (r.box_name === 'T 3' ? { ...r, box_name: 'K 1', bin_number: 2 } : r));
+  check = checkPlan(saved, buildInventory(three, after));
+  assert.equal(check.ok, true);
+});
+
+test('a box that gives up only some bins comes back whole in the CSV, each card once', async () => {
+  const { buildFreeSpacePlan, movedCardsRows } = await import('../public/consolidate-plan.js');
+  nextId = 1;
+  const two = [{ box_name: 'A', max_size: 200, bin_capacity: 50, num_rows: 4 }, { box_name: 'B', max_size: 200, bin_capacity: 50, num_rows: 4 }];
+  const records = [];
+  const fill = (box, bin, n) => { for (let i = 0; i < n; i++) records.push(rec(box, bin, `${box}-${bin}-${i}`)); };
+  fill('A', 1, 50); fill('A', 2, 50); fill('A', 3, 50); // A: one free bin (4)
+  fill('B', 1, 7); fill('B', 2, 8); // B gives one bin to A and keeps the other
+  const inv = buildInventory(two, records);
+  const plan = buildFreeSpacePlan(inv.cards);
+  assert.deepEqual(plan.moves.map((m) => [m.fromBox, m.from, m.toBox, m.toBin]), [['B', 2, 'A', 4]]);
+  assert.deepEqual(plan.rebuilt, [{ name: 'B', stays: 7, movesIn: 0 }]);
+  const rows = movedCardsRows(inv.rows, inv.header, inv.col, plan, inv.cards);
+  const names = rows.slice(1).map((r) => r[0]);
+  assert.equal(names.length, 15);
+  assert.equal(new Set(names).size, 15);
+  const boxCol = inv.header.indexOf('Box');
+  const binCol = inv.header.indexOf('Bin');
+  assert.deepEqual([...new Set(rows.slice(1).map((r) => `${r[boxCol]}|${r[binCol]}`))], ['A|4', 'B|1']);
 });

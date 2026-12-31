@@ -203,7 +203,7 @@ async function requestPlan(planMode, boxName = '') {
 function renderEmptySummary(add) {
   const p = saved.plan;
   $('summary-title').textContent = 'Combine free space';
-  $('download-btn').textContent = 'Download moved cards CSV';
+  $('download-btn').textContent = 'Download import CSV';
   $('download-btn').hidden = !saved.csvName || !p.moved;
   $('download-note').hidden = !!saved.csvName || !p.moved;
   $('start-btn').textContent = 'Start moving';
@@ -225,7 +225,7 @@ function renderEmptySummary(add) {
   const rows = p.toBoxes.map((b) => `<li><b>${b.name}</b>: ${plural(b.stacks, 'bin')}</li>`).join('');
   if (rows) add(`Into the empty bins of:<ul class="dest-list">${rows}</ul>`);
   if (p.compacted) add(`Then ${plural(p.compacted, 'bin')} in ${p.keeper.name} move forward into its own gaps, so its free bins are together at the back.`);
-  add('<span class="muted">Afterwards, import the moved cards CSV into Card Chaos before placing dividers.</span>');
+  add(ccPreview());
 }
 
 function renderSummary() {
@@ -240,7 +240,7 @@ function renderSummary() {
   };
   if (isEmptyMode()) return renderEmptySummary(add);
   $('summary-title').textContent = `Box ${p.box}`;
-  $('download-btn').textContent = 'Download updated CSV';
+  $('download-btn').textContent = 'Download import CSV';
   $('start-btn').textContent = 'Start step 1';
   const lastNote = p.lastBinTarget === p.capacity ? `all ${p.keep} full` : `${p.keep - 1} full + ${p.lastBinTarget} in bin ${p.keep}`;
   add(`<b>${p.total.toLocaleString()}</b> cards fit in <b>${p.keep}</b> bins (${lastNote}).`);
@@ -258,7 +258,7 @@ function renderSummary() {
   add(`<span class="tag">Step 1</span> Pull <b>${p.stackSize.toLocaleString()}</b> cards from ${plural(p.pullBins, 'bin')}, starting with the lowest bin. Put each group <b>behind</b> the last, so the stack stays in order.`);
   add(`<span class="tag">Step 2</span> Add cards from the <b>front</b> of the stack to the <b>back</b> of ${plural(p.fillBins, 'bin')}, starting with the lowest bin.`);
   if (p.fullAlready.length) add(`<span class="muted">Already full, untouched: ${p.fullAlready.length > 20 ? `${p.fullAlready.length} bins` : `bins ${p.fullAlready.join(', ')}`}.</span>`);
-  add(`<span class="muted">Afterwards, update Card Chaos to match before placing the dividers.</span>`);
+  add(ccPreview());
 }
 
 $('summary-back').addEventListener('click', () => {
@@ -268,6 +268,7 @@ $('summary-back').addEventListener('click', () => {
 $('start-btn').addEventListener('click', () => openWalk(saved.index));
 $('download-btn').addEventListener('click', () => {
   if (!saved?.csvName) return;
+  tick('download', true);
   const a = document.createElement('a');
   a.href = `/api/plans/csv?plan=${encodeURIComponent(saved.id || '')}`;
   a.download = saved.csvName;
@@ -488,10 +489,10 @@ function showFinish() {
   finished[p.box] = { at: finished[p.box]?.at || Date.now(), total: p.total, keep: p.keep };
   sync.set(FINISHED, finished);
   $('finish-title').textContent = `Box ${p.box} consolidated ✓`;
-  $('finish-download').textContent = 'Download updated CSV';
   const lastNote = p.lastBinTarget === p.capacity ? `all ${p.keep} full` : `${p.keep - 1} full + ${p.lastBinTarget} in bin ${p.keep}`;
   $('finish-text').textContent = `${p.total.toLocaleString()} cards now in ${p.keep} bins (${lastNote}).${p.freedBins ? ` Bins ${p.keep + 1}–${p.usedBinsBefore} are free.` : ''}`;
   $('finish-download').hidden = !saved.csvName;
+  renderChecklist();
   show('finish-view');
 }
 
@@ -502,8 +503,8 @@ function showEmptyFinish() {
   sync.set(EMPTIED, emptied);
   $('finish-title').textContent = p.emptied ? 'Free space combined ✓' : `Box ${p.box} emptied ✓`;
   $('finish-text').textContent = p.emptied ? `${plural(p.stacksMoved, 'bin')} moved. ${afterText(p).replace(/<[^>]+>/g, '')}` : `${p.moved.toLocaleString()} cards moved.`;
-  $('finish-download').textContent = 'Download moved cards CSV';
   $('finish-download').hidden = !saved.csvName;
+  renderChecklist();
   show('finish-view');
 }
 
@@ -521,6 +522,106 @@ function afterText(p) {
 }
 
 $('finish-download').addEventListener('click', () => $('download-btn').click());
+
+// ---- Card Chaos update checklist ------------------------------------------------------------
+
+const esc = (t) => String(t).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+
+function settingsText(st) {
+  if (!st) return 'the same settings as before';
+  const parts = [`${(st.maxSize || 0).toLocaleString()} cards`, `${st.binCapacity} per bin`, `${st.numRows} rows`];
+  if (st.row != null || st.column != null) parts.push(`row ${st.row ?? '–'}, column ${st.column ?? '–'}`);
+  if (st.letterLabels) parts.push('letter bin labels');
+  return parts.join(', ');
+}
+
+function checklistItems() {
+  const cc = saved.cardChaos;
+  if (!cc) return [];
+  const items = [{ key: 'download', html: '<b>Download the import CSV</b> before deleting anything, so nothing can be lost.' }];
+  for (const b of cc.rebuild) {
+    const back = b.stays ? ` The import puts its ${b.stays.toLocaleString()} remaining cards back.` : '';
+    items.push({ key: `box:${b.name}`, html: `<b>Delete box ${esc(b.name)}</b>, then create a new empty box named <b>${esc(b.name)}</b> (${esc(settingsText(b.settings))}).${back}` });
+  }
+  items.push({ key: 'import', html: `<b>Import the CSV</b> into Card Chaos (${plural(cc.importRows, 'card')}).` });
+  items.push({ key: 'check', html: '<b>Check Card Chaos</b>: reloads it and compares every bin the plan touched.', auto: true });
+  return items;
+}
+
+function ccPreview() {
+  const cc = saved.cardChaos;
+  if (!cc) return '';
+  const names = cc.rebuild.map((b) => esc(b.name)).join(', ');
+  return `<span class="tag">After</span> In Card Chaos: download the CSV, delete ${cc.rebuild.length === 1 ? 'box' : 'boxes'} ${names} and recreate ${cc.rebuild.length === 1 ? 'it' : 'them'} empty, then import the CSV (${plural(cc.importRows, 'card')}). The finish screen walks you through it.`;
+}
+
+function tick(key, value) {
+  if (!saved) return;
+  saved.cc = { ...(saved.cc || {}), [key]: value };
+  persist();
+  if (!$('finish-view').hidden) renderChecklist();
+}
+
+function renderChecklist() {
+  const items = checklistItems();
+  $('cc-box').hidden = !items.length;
+  $('check-btn').hidden = !items.length;
+  $('finish-after').textContent = items.length ? 'Then place the dividers with the divider walk.' : 'Next: place the dividers with the divider walk.';
+  const ol = $('cc-list');
+  ol.innerHTML = '';
+  for (const it of items) {
+    const li = document.createElement('li');
+    const done = !!saved.cc?.[it.key];
+    li.className = done ? 'done' : '';
+    const btn = document.createElement('button');
+    btn.className = 'cc-tick';
+    btn.setAttribute('aria-pressed', String(done));
+    btn.setAttribute('aria-label', done ? 'Done' : 'Mark done');
+    btn.textContent = done ? '✓' : '';
+    btn.disabled = !!it.auto;
+    btn.addEventListener('click', () => tick(it.key, !done));
+    const span = document.createElement('span');
+    span.innerHTML = it.html;
+    li.append(btn, span);
+    ol.append(li);
+  }
+  renderCheck();
+}
+
+function renderCheck() {
+  const el = $('check-result');
+  const c = saved.check;
+  el.hidden = !c;
+  if (!c) return;
+  el.className = `check-result ${c.ok ? 'ok' : 'bad'}`;
+  const head = c.ok
+    ? `✓ Card Chaos matches the plan: ${plural(c.boxes.length, 'box', 'boxes')} checked.`
+    : `Card Chaos doesn't match yet in ${plural(c.boxes.filter((b) => !b.ok).length, 'box', 'boxes')}:`;
+  const rows = c.ok ? '' : c.boxes.filter((b) => !b.ok).map((b) => {
+    const bins = b.diffs.map((d) => `bin ${d.bin}: ${d.actual} (expected ${d.expected})`).join('; ');
+    const more = b.moreDiffs ? `; ${b.moreDiffs} more bins` : '';
+    return `<li><b>${esc(b.name)}</b>: ${b.actual.toLocaleString()} cards, expected ${b.expected.toLocaleString()}. ${esc(bins)}${more}</li>`;
+  }).join('');
+  const hint = c.ok ? '' : '<p class="small">Twice the expected count usually means a box wasn&#39;t deleted first; zero means the import hasn&#39;t run yet. Cards sold in the meantime also show up here.</p>';
+  el.innerHTML = `<div>${head}</div>${rows ? `<ul>${rows}</ul>` : ''}${hint}<div class="small muted">Checked ${when(c.at)}</div>`;
+}
+
+$('check-btn').addEventListener('click', async () => {
+  $('check-btn').disabled = true;
+  loading('Reloading Card Chaos and comparing… about 20 seconds.');
+  try {
+    const { rev, value, inventory: inv } = await api('/api/plans/check', { method: 'POST' });
+    sync.accept(PLAN, value, rev);
+    saved = value;
+    inventory = inv;
+    renderChecklist();
+  } catch (err) {
+    alert(`Couldn't check: ${err.message}`);
+  } finally {
+    loading(null);
+    $('check-btn').disabled = false;
+  }
+});
 $('finish-steps').addEventListener('click', () => openWalk(saved.index));
 $('finish-next').addEventListener('click', () => {
   sync.set(PLAN, null);
@@ -602,6 +703,7 @@ sync.onChange((keys) => {
       saved = remote;
       if (!$('walk-view').hidden) render(delta);
       else if (!$('summary-view').hidden) renderSummary();
+      else if (!$('finish-view').hidden) renderChecklist();
     } else {
       saved = remote && Array.isArray(remote.steps) ? remote : null;
       if (!onSetup && saved) {

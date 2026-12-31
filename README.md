@@ -87,9 +87,28 @@ For example, with 237 free bins over 12 boxes, the plan empties F 5012 and
 leaves 112 free bins in E 5001 (bins 14–125), with the other 16 boxes full.
 
 Each step shows the source box and bin, the destination box and bin, and the
-stack's first and last card, with a note when you move on to the next box. The
-CSV has a row for each moved card with Box, Bin, Column, Row and Location
-updated, plus a "Previous Location" column. Card Order is left unchanged.
+stack's first and last card, with a note when you move on to the next box.
+
+### Updating Card Chaos afterwards
+
+Card Chaos can't move cards, only add and delete them. So every box that a bin
+leaves is deleted and recreated empty, then the import CSV puts the cards
+back. The CSV has one row per card: every card that moved, at its new Box, Bin,
+Column, Row and Location, plus every card that stays in a recreated box. It
+also has an added "Previous Location" column. Card Order is left unchanged, and
+cost batches carry over through the Cost ID column. A packed box works the same
+way: the whole box is deleted, recreated and re-imported.
+
+The finish screen has a checklist, shared across devices like the rest of the
+progress:
+
+1. Download the import CSV (before deleting anything).
+2. For each box listed: delete it, then create a new empty box with the same
+   name and the settings shown.
+3. Import the CSV.
+4. **Check Card Chaos** reloads the live data and compares the card count of
+   every bin the plan touched. A box at twice the expected count usually wasn't
+   deleted first; zero means the import hasn't run.
 
 ## Progress on every device
 

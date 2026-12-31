@@ -224,3 +224,14 @@ button.ghost { background: transparent; }
 .box-list .plan-row button { width: 100%; padding: 14px; font-weight: 700; }
 .box-list .plan-row button:disabled { opacity: .6; }
 @media (min-width: 900px) { .box-list .plan-row { grid-column: 1 / -1; max-width: 760px; } .box-list .box-row { padding: 16px 18px; } }
+.cc-box strong { display: block; margin-bottom: 6px; }
+.cc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.cc-list li { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; }
+.cc-list li.done span { color: var(--muted); }
+.cc-tick { width: 30px; height: 30px; padding: 0; border-radius: 8px; font-weight: 700; color: var(--ok); }
+.cc-tick:disabled { opacity: 1; cursor: default; }
+.check-result { margin-top: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); }
+.check-result.ok { border-color: #2f6b4b; background: #14301f; color: #bdf0d2; }
+.check-result.bad { border-color: #8a2c2c; background: #3d1717; color: #ffc9c9; }
+.check-result ul { margin: 6px 0; padding-left: 18px; display: grid; gap: 4px; }
+.check-result p { margin: 6px 0 0; }

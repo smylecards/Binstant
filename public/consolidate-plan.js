@@ -394,6 +394,14 @@ export function buildFreeSpacePlan(allCards) {
   const keeperFree = keeper ? keeper.slots - keeper.stacks.length : 0;
   const lastUsed = keeper?.stacks.length ? keeper.stacks[keeper.stacks.length - 1].bin : 0;
   const crossBox = moves.filter((m) => m.fromBox !== m.toBox);
+  // Boxes that any bin leaves: in Card Chaos these are deleted and recreated
+  // empty, then the CSV puts back what stays in them (and what moved in).
+  const original = new Map(boxes.map((b) => [b.name, b]));
+  const rebuilt = [...new Set(moves.map((m) => m.fromBox))].map((name) => {
+    const out = crossBox.filter((m) => m.fromBox === name).reduce((n, m) => n + m.count, 0);
+    const into = crossBox.filter((m) => m.toBox === name).reduce((n, m) => n + m.count, 0);
+    return { name, stays: original.get(name).count - out, movesIn: into };
+  });
   const toBoxes = [...new Set(crossBox.map((m) => m.toBox))].map((name) => {
     const list = crossBox.filter((m) => m.toBox === name);
     return { name, stacks: list.length, cards: list.reduce((n, m) => n + m.count, 0) };
@@ -412,37 +420,52 @@ export function buildFreeSpacePlan(allCards) {
     boxesWithFreeAfter: emptied.length + alreadyEmpty.length + (keeper && keeperFree > 0 ? 1 : 0),
     freeBins: boxes.reduce((n, b) => n + b.startEmpty, 0),
     toBoxes,
+    rebuilt,
   };
 }
 
-// Rows for every card that moves, with Box, Bin and Location updated and the
-// old location in an added "Previous Location" column. Card Order is left as is.
+// The CSV to import after the moves: a row for every card that moved, at its
+// new Box, Bin and Location, plus every card that stays in a box being
+// recreated (plan.rebuilt), so those boxes come back complete. Each card once,
+// in box, bin and stack order, with an added "Previous Location" column.
+// Card Order is left as it is.
 export function movedCardsRows(rows, header, col, plan, allCards) {
   const lower = header.map((h) => h.trim().toLowerCase());
   const colIdx = lower.indexOf('column');
   const rowIdx = lower.indexOf('row');
-  // where each destination box sits, from any of its cards
+  // where each box sits, from any of its cards
   const place = new Map();
   for (const c of allCards) {
     if (place.has(c.box)) continue;
     const r = rows[c.row];
     place.set(c.box, { column: colIdx >= 0 ? r[colIdx] : '', row: rowIdx >= 0 ? r[rowIdx] : '' });
   }
+  const final = new Map(); // card -> { box, bin, seq }
+  let seq = 0;
+  for (const m of plan.moves) for (const c of m.cards) final.set(c, { box: m.toBox, bin: m.toBin, seq: seq++ });
+  const rebuilt = new Set((plan.rebuilt || []).map((b) => b.name));
+  const order = (a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.row - b.row;
+  for (const c of [...allCards].filter((c) => rebuilt.has(c.box) && !final.has(c)).sort(order)) {
+    final.set(c, { box: c.box, bin: c.bin, seq: -1, stays: true });
+  }
+  const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+  const entries = [...final.entries()].sort(([ca, a], [cb, b]) =>
+    byName(a.box, b.box) || a.bin - b.bin || (a.stays === b.stays ? 0 : a.stays ? -1 : 1) || (a.stays ? order(ca, cb) : a.seq - b.seq));
   const out = [[...header, 'Previous Location']];
-  for (const m of plan.moves) {
-    const p = place.get(m.toBox) || { column: '', row: '' };
-    for (const c of m.cards) {
-      const r = [...rows[c.row]];
-      while (r.length < header.length) r.push('');
-      const oldLoc = col.location >= 0 ? r[col.location] : `${c.box} bin ${c.bin}`;
-      r[col.box] = m.toBox;
-      r[col.bin] = String(m.toBin);
+  for (const [c, f] of entries) {
+    const p = place.get(f.box) || { column: '', row: '' };
+    const r = [...rows[c.row]];
+    while (r.length < header.length) r.push('');
+    const oldLoc = col.location >= 0 ? r[col.location] : `${c.box} bin ${c.bin}`;
+    if (!f.stays) {
+      r[col.box] = f.box;
+      r[col.bin] = String(f.bin);
       if (colIdx >= 0) r[colIdx] = p.column;
       if (rowIdx >= 0) r[rowIdx] = p.row;
-      if (col.location >= 0) r[col.location] = `C${p.column}-R${p.row}-${m.toBox}-B${m.toBin}`;
-      r.push(oldLoc);
-      out.push(r);
+      if (col.location >= 0) r[col.location] = `C${p.column}-R${p.row}-${f.box}-B${f.bin}`;
     }
+    r.push(oldLoc);
+    out.push(r);
   }
   return out;
 }

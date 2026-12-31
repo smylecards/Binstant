@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { listBoxes, getBins, exportBox, exportAll } from './lib/cardchaos.js';
 import { buildInventory } from './lib/inventory.js';
-import { createPlan } from './lib/plans.js';
+import { createPlan, checkPlan } from './lib/plans.js';
 import * as store from './lib/store.js';
 import { buildDividers } from './lib/dividers.js';
 import { resolveImages, cardKey } from './lib/scryfall.js';
@@ -228,6 +228,17 @@ const server = http.createServer(async (req, res) => {
       if (made.csvGz) await store.putFile('consolidate.csv.gz', made.csvGz);
       const rev = await store.setKey('consolidate', made.saved);
       return send(res, 200, { rev, value: made.saved });
+    }
+    // after the Card Chaos update: reload live data and compare with the plan
+    if (p === '/api/plans/check' && req.method === 'POST') {
+      const st = await store.getState();
+      const saved = st.keys.consolidate?.value;
+      if (!saved?.expected) return send(res, 404, { error: 'No plan to check' });
+      const inv = await loadInventory(true);
+      const check = checkPlan(saved, inv);
+      const value = { ...saved, check, cc: { ...(saved.cc || {}), check: check.ok } };
+      const rev = await store.setKey('consolidate', value);
+      return send(res, 200, { rev, value, inventory: { fetchedAt: inv.fetchedAt, cardCount: inv.cards.length, boxes: inv.boxes } });
     }
     if (p === '/api/plans/csv' && req.method === 'GET') {
       const st = await store.getState();
