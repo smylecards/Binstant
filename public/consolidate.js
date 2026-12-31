@@ -204,7 +204,7 @@ function renderEmptySummary(add) {
   const p = saved.plan;
   $('summary-title').textContent = 'Combine free space';
   $('download-btn').textContent = 'Download inventory CSV';
-  $('download-btn').hidden = !saved.csvName || !p.moved;
+  $('download-btn').hidden = !saved.csvName || !p.moved || csvOutdated();
   $('download-note').hidden = !!saved.csvName || !p.moved;
   $('start-btn').textContent = 'Start moving';
   $('start-btn').hidden = !p.moved;
@@ -228,10 +228,48 @@ function renderEmptySummary(add) {
   add(ccPreview());
 }
 
+// Plans made before the CSV became the whole inventory have a partial CSV.
+const csvOutdated = () => !!saved?.csvName && saved.csvKind !== 'full';
+const UPDATE_NOTE = '<b>This plan\u2019s CSV is out of date.</b> It was made by an earlier version and only holds some of your cards. Update it to get every card in your inventory, with the moves applied. Your progress is kept.';
+
+async function updateCsv() {
+  loading('Reloading Card Chaos and rebuilding the CSV… about 30 seconds.');
+  try {
+    const ticks = { ...(saved.cc || {}) };
+    const { rev, value } = await api('/api/plans/rebuild-csv', { method: 'POST' });
+    sync.accept(PLAN, value, rev);
+    saved = value;
+    const keep = { ...ticks, ...value.cc };
+    delete keep.precheck;
+    delete keep.check;
+    delete keep.download;
+    if (JSON.stringify(keep) !== JSON.stringify(value.cc)) { saved.cc = keep; persist(); }
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    loading(null);
+  }
+  if (!$('summary-view').hidden) renderSummary();
+  if (!$('finish-view').hidden) showFinish();
+}
+
+function outdatedRow() {
+  const div = document.createElement('div');
+  div.className = 'summary-row warn-note';
+  div.innerHTML = `${UPDATE_NOTE} `;
+  const btn = document.createElement('button');
+  btn.className = 'cc-run';
+  btn.textContent = 'Update the CSV';
+  btn.addEventListener('click', updateCsv);
+  div.append(btn);
+  return div;
+}
+
 function renderSummary() {
   const p = saved.plan;
   const el = $('summary');
   el.innerHTML = '';
+  if (csvOutdated()) el.append(outdatedRow());
   const add = (html) => {
     const div = document.createElement('div');
     div.className = 'summary-row';
@@ -244,7 +282,7 @@ function renderSummary() {
   $('start-btn').textContent = 'Start step 1';
   const lastNote = p.lastBinTarget === p.capacity ? `all ${p.keep} full` : `${p.keep - 1} full + ${p.lastBinTarget} in bin ${p.keep}`;
   add(`<b>${p.total.toLocaleString()}</b> cards fit in <b>${p.keep}</b> bins (${lastNote}).`);
-  $('download-btn').hidden = !saved.csvName || !p.stackSize;
+  $('download-btn').hidden = !saved.csvName || !p.stackSize || csvOutdated();
   $('download-note').hidden = !!saved.csvName || !p.stackSize;
   if (!p.stackSize) {
     add('This box is already packed. Nothing to move.');
@@ -567,7 +605,14 @@ function tick(key, value) {
 }
 
 function renderChecklist() {
-  const items = checklistItems();
+  $('finish-outdated')?.remove();
+  if (csvOutdated()) {
+    const row = outdatedRow();
+    row.id = 'finish-outdated';
+    $('cc-box').before(row);
+    $('finish-download').hidden = true;
+  }
+  const items = csvOutdated() ? [] : checklistItems();
   $('cc-box').hidden = !items.length;
   $('check-btn').hidden = true; // the checks run from their own items
   $('check-result').hidden = true;

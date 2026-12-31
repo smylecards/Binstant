@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { listBoxes, getBins, exportBox, exportAll } from './lib/cardchaos.js';
 import { buildInventory } from './lib/inventory.js';
-import { createPlan, checkPlan, precheckPlan } from './lib/plans.js';
+import { createPlan, checkPlan, precheckPlan, CSV_KIND } from './lib/plans.js';
 import * as store from './lib/store.js';
 import { buildDividers } from './lib/dividers.js';
 import { resolveImages, cardKey } from './lib/scryfall.js';
@@ -241,6 +241,33 @@ const server = http.createServer(async (req, res) => {
       const rev = await store.setKey('consolidate', value);
       return send(res, 200, { rev, value, inventory: { fetchedAt: inv.fetchedAt, cardCount: inv.cards.length, boxes: inv.boxes } });
     }
+    // a plan made before the CSV became the whole inventory: rebuild its CSV from
+    // live data, keeping the progress, but only if the plan comes out the same
+    if (p === '/api/plans/rebuild-csv' && req.method === 'POST') {
+      const st = await store.getState();
+      const saved = st.keys.consolidate?.value;
+      if (!saved?.steps) return send(res, 404, { error: 'No plan to update' });
+      const inv = await loadInventory(true);
+      let made;
+      try {
+        made = await createPlan(inv, saved.mode, saved.mode === 'empty' ? '' : saved.plan.box, { resolve: async () => new Map() });
+      } catch (err) {
+        return send(res, 409, { error: `Couldn't rebuild this plan: ${err.message}` });
+      }
+      if (JSON.stringify(made.saved.steps) !== JSON.stringify(saved.steps)) {
+        return send(res, 409, { error: 'Card Chaos has changed since this plan was made, so its steps would come out different. Plan it again from the box list to get a new CSV.' });
+      }
+      if (made.csvGz) await store.putFile('consolidate.csv.gz', made.csvGz);
+      if (made.idsGz) await store.putFile('consolidate-cards.json.gz', made.idsGz);
+      const { precheck, check, ...cc } = saved.cc || {}; // the CSV is new: run the checks again
+      const value = {
+        ...saved, version: made.saved.version, csvKind: made.saved.csvKind, csvName: made.saved.csvName,
+        cardChaos: made.saved.cardChaos, expected: made.saved.expected, cc, precheck: null, check: null,
+      };
+      const rev = await store.setKey('consolidate', value);
+      return send(res, 200, { rev, value });
+    }
+
     // before deleting: does the CSV hold exactly what Card Chaos has in those boxes?
     if (p === '/api/plans/precheck' && req.method === 'POST') {
       const st = await store.getState();
@@ -259,6 +286,7 @@ const server = http.createServer(async (req, res) => {
       const saved = st.keys.consolidate?.value;
       const gz = saved?.csvName && (await store.getFile('consolidate.csv.gz'));
       if (!gz) return send(res, 404, 'No CSV for the current plan', 'text/plain');
+      if (saved.csvKind !== CSV_KIND) return send(res, 409, 'This plan\'s CSV is from an older version and holds only some cards. Use "Update the CSV" in the app.', 'text/plain');
       const name = saved.csvName.replace(/["\\\r\n]/g, '');
       return send(res, 200, zlib.gunzipSync(gz), 'text/csv; charset=utf-8', {
         'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,

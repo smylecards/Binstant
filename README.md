@@ -104,6 +104,12 @@ in box, bin and stack order, and Card Order is renumbered 1..N in that order,
 the way Card Chaos numbers its export. Cost batches carry over through the Cost
 ID column.
 
+Plans made before this change saved a CSV with only some cards. Those plans
+say so, hide the old download and offer **Update the CSV**, which rebuilds it
+from live data and keeps your progress, as long as the plan comes out the same
+(if Card Chaos changed since, plan again). The full file's name starts with
+"Inventory after…".
+
 A box left with no cards has no lines in the file, so the import can't clear
 it. Those boxes are deleted and recreated empty by hand.
 
