@@ -50,11 +50,13 @@ test('plans built from live data carry steps, images and a CSV', async () => {
   assert.ok(csv.startsWith('\ufeffCard Name,'));
   assert.match(pack.saved.csvName, /^A 1 consolidated \d{4}-\d{2}-\d{2}\.csv$/);
 
-  const empty = await createPlan(inv, 'empty', 'B 2', { resolve });
+  const empty = await createPlan(inv, 'empty', '', { resolve });
   assert.equal(empty.saved.mode, 'empty');
-  assert.equal(empty.saved.plan.moved, 30);
+  assert.equal(empty.saved.plan.moved, 30); // B's one bin into A's free bin 5
   assert.equal(empty.saved.steps[0].kind, 'move');
-  assert.equal(empty.saved.steps[0].toBox, 'A 1');
+  assert.deepEqual([empty.saved.steps[0].fromBox, empty.saved.steps[0].toBox, empty.saved.steps[0].toBin], ['B 2', 'A 1', 5]);
+  assert.deepEqual(empty.saved.plan.emptied.map((b) => b.name), ['B 2']);
+  assert.match(empty.saved.csvName, /^Free space moves /);
 });
 
 async function freshStore(env) {

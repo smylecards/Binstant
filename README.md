@@ -71,22 +71,25 @@ the box list until Card Chaos is updated to match.
 
 Afterwards, import the CSV into Card Chaos before placing the dividers.
 
-### Empty a box
+### Combine free space
 
-Switch to **Empty a box** to clear one box out entirely,
-usually the least full one (it's listed first). Each of its bins moves as a
-whole stack, never split:
+The second tab gathers the free bins into as few boxes as possible, across the
+whole inventory. Bins move as whole stacks into empty bins; none is split, and
+partly full bins are left as they are.
 
-1. Into empty bins in the other boxes, filling the box with the most empty bins
-   first so the stacks land in as few boxes as possible. Stacks keep their order.
-2. Anything left goes into a partly full bin with room for the whole stack,
-   behind the cards already there.
+Boxes are ranked by bins in use. The fullest boxes have their empty bins
+filled, from the front. The least full boxes are emptied, as many as there's
+room for, so it can free more than one box. The box in between keeps all the
+remaining free bins: it gives up its back bins first, and any gaps left in it
+are filled from its own back bins, so its free bins end up together at the end.
 
-Stacks that fit nowhere stay put, and the summary lists them. Each step shows
-the source bin, the destination box and bin, and the stack's first and last
-card. **Download moved cards CSV** gives a row for each moved card with Box,
-Bin, Column, Row and Location updated and the old location added. Card Order is
-left unchanged.
+For example, with 237 free bins over 12 boxes, the plan empties F 5012 and
+leaves 112 free bins in E 5001 (bins 14–125), with the other 16 boxes full.
+
+Each step shows the source box and bin, the destination box and bin, and the
+stack's first and last card, with a note when you move on to the next box. The
+CSV has a row for each moved card with Box, Bin, Column, Row and Location
+updated, plus a "Previous Location" column. Card Order is left unchanged.
 
 ## Progress on every device
 

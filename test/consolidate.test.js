@@ -104,39 +104,68 @@ test('updated CSV moves cards to their new bins and keeps other columns', async 
   assert.match(toCSV([['a,b', 'q"q']]), /^"a,b","q""q"\r\n$/);
 });
 
-test('empty-a-box plan moves whole stacks into empty bins first, then best-fit partial bins', async () => {
-  const { buildEmptyBoxPlan, leastFullBox } = await import('../public/consolidate-plan.js');
-  const mk = (box, counts, cap = 5) => {
-    const out = [];
-    counts.forEach((k, i) => { for (let j = 0; j < k; j++) out.push({ row: out.length + 1, name: `${box}${i}-${j}`, box, bin: i + 1, order: j, capacity: cap, maxSize: cap * counts.length }); });
-    return out;
-  };
-  // S is the least full; A has 2 empty bins, B has 1 empty bin and a bin with room 3
-  const cards = [...mk('S', [4, 2, 1, 3]), ...mk('A', [5, 0, 0, 5]), ...mk('B', [2, 0, 5, 5])];
+const mkBox = (box, counts, cap = 5) => {
+  const out = [];
+  counts.forEach((k, i) => { for (let j = 0; j < k; j++) out.push({ name: `${box}${i}-${j}`, box, bin: i + 1, order: j, capacity: cap, maxSize: cap * counts.length }); });
+  return out;
+};
+
+test('free space plan empties the least full boxes and leaves free bins in one box', async () => {
+  const { buildFreeSpacePlan } = await import('../public/consolidate-plan.js');
+  // 4 boxes of 4 bins. Bins in use: A 3, B 3, C 2, D 1 -> 7 free bins in 4 boxes.
+  const cards = [...mkBox('A', [5, 0, 5, 5]), ...mkBox('B', [5, 5, 0, 5]), ...mkBox('C', [5, 0, 0, 5]), ...mkBox('D', [0, 3, 0, 0])];
   cards.forEach((c, k) => (c.row = k + 1));
-  assert.equal(leastFullBox(cards), 'S');
-  const plan = buildEmptyBoxPlan(cards, 'S');
-  // stacks fill empty bins in order (A2, A3, B2); bin 4's stack then goes
-  // into B's bin 1, the partly full bin with exactly enough room
-  assert.deepEqual(plan.moves.map((m) => [m.from, m.toBox, m.toBin, m.count, m.toHave]), [
-    [1, 'A', 2, 4, 0],
-    [2, 'A', 3, 2, 0],
-    [4, 'B', 1, 3, 2],
-    [3, 'B', 2, 1, 0],
+  const plan = buildFreeSpacePlan(cards);
+  // D's stack fills A's gap, C's back stack fills B's gap, and C keeps its
+  // bin 1 with the free bins 2-4 together at the back
+  assert.deepEqual(plan.moves.map((m) => [m.fromBox, m.from, m.toBox, m.toBin]), [
+    ['D', 2, 'A', 2],
+    ['C', 4, 'B', 3],
   ]);
-  assert.equal(plan.moves[2].after.name, 'B0-1');
-  assert.equal(plan.moved, 10);
-  assert.equal(plan.stays, 0);
+  assert.deepEqual(plan.emptied.map((b) => b.name), ['D']);
+  assert.deepEqual(plan.keeper, { name: 'C', freeBins: 3, from: 2, to: 4, contiguous: true });
+  assert.equal(plan.fullBoxes, 2);
+  assert.equal(plan.boxesWithFreeBefore, 4);
+  assert.equal(plan.boxesWithFreeAfter, 2);
+  assert.equal(plan.moves[0].count, 3);
+});
+
+test('free space plan can empty several boxes and closes gaps in the one left', async () => {
+  const { buildFreeSpacePlan } = await import('../public/consolidate-plan.js');
+  // A full but for 1 gap, B has gaps at 1 and 3, C and D nearly empty
+  const cards = [...mkBox('A', [5, 5, 0, 5]), ...mkBox('B', [0, 5, 0, 5]), ...mkBox('C', [2, 0, 0, 0]), ...mkBox('D', [0, 0, 0, 4])];
+  cards.forEach((c, k) => (c.row = k + 1));
+  const plan = buildFreeSpacePlan(cards);
+  assert.deepEqual(plan.emptied.map((b) => b.name).sort(), ['C', 'D']);
+  // 9 free bins: C and D empty (8), and B keeps the last one. D's stack fills
+  // B's bin 1, then B's bin 4 moves into its gap at bin 3, so bin 4 is free
+  assert.equal(plan.keeper.name, 'B');
+  assert.deepEqual(plan.keeper, { name: 'B', freeBins: 1, from: 4, to: 4, contiguous: true });
+  assert.equal(plan.compacted, 1);
+  const last = plan.moves.at(-1);
+  assert.deepEqual([last.fromBox, last.from, last.toBox, last.toBin], ['B', 4, 'B', 3]);
+  // no bin receives two stacks, and none goes into a bin still holding cards
+  const used = new Set(cards.map((c) => `${c.box}|${c.bin}`));
+  const seen = new Set();
+  for (const m of plan.moves) {
+    const k = `${m.toBox}|${m.toBin}`;
+    assert.ok(!seen.has(k));
+    seen.add(k);
+    used.delete(`${m.fromBox}|${m.from}`);
+    assert.ok(!used.has(k));
+    used.add(k);
+  }
 });
 
 test('moved-cards CSV rewrites box, bin and location', async () => {
-  const { buildEmptyBoxPlan, movedCardsRows } = await import('../public/consolidate-plan.js');
+  const { buildFreeSpacePlan, movedCardsRows } = await import('../public/consolidate-plan.js');
   const csv = 'Card Name,Column,Row,Box,Bin,Card Order,Location,Bin Capacity,Max Size\n' +
     'a,1,1,S,1,1,C1-R1-S-B1,2,4\n' +
     'b,2,3,T,1,2,C2-R3-T-B1,2,4\n';
   const rows = parseCSV(csv);
   const { cards, header, col } = rowsToCards(rows);
-  const plan = buildEmptyBoxPlan(cards, 'S');
+  const plan = buildFreeSpacePlan(cards);
   const out = movedCardsRows(rows, header, col, plan, cards);
-  assert.deepEqual(out[1], ['a', '2', '3', 'T', '2', '1', 'C2-R3-T-B2', '2', '4', 'C1-R1-S-B1']);
+  // two one-card boxes: T (later by name) empties into S's free bin 2
+  assert.deepEqual(out[1], ['b', '1', '1', 'S', '2', '2', 'C1-R1-S-B2', '2', '4', 'C2-R3-T-B1']);
 });

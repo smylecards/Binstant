@@ -116,7 +116,9 @@ export function summarizeBoxes(cards) {
       const keep = Math.ceil(b.count / capacity);
       const usedBins = Math.max(...b.bins.keys());
       const notFull = [...b.bins.entries()].filter(([n, k]) => k !== capacity).length;
-      return { name: b.name, count: b.count, capacity, binCount, usedBins, keep, freed: Math.max(usedBins - keep, 0), notFull };
+      const stacks = b.bins.size;
+      const slots = Math.max(binCount, usedBins);
+      return { name: b.name, count: b.count, capacity, binCount, usedBins, keep, freed: Math.max(usedBins - keep, 0), notFull, stacks, freeBins: slots - stacks };
     })
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
@@ -317,63 +319,68 @@ function boxLayouts(allCards) {
   return boxes;
 }
 
-export function leastFullBox(allCards) {
-  let best = null;
-  for (const b of boxLayouts(allCards).values()) if (!best || b.count < best.count) best = b;
-  return best && best.name;
-}
+// Gather the free bins into as few boxes as possible, moving whole bin stacks
+// (never splitting one) into empty bins. Boxes are ranked by bins in use: the
+// fullest get their empty bins filled, the emptiest are emptied, as many as
+// there's room for. The one box where the two meet keeps all the remaining free
+// bins, and its back bins move into its own gaps so they end up at the end.
+export function buildFreeSpacePlan(allCards) {
+  const boxes = [...boxLayouts(allCards).values()].map((b) => {
+    const stacks = [...b.bins.entries()]
+      .filter(([, l]) => l.length)
+      .map(([bin, cards]) => ({ bin, cards }))
+      .sort((x, y) => x.bin - y.bin);
+    const empty = [];
+    for (let n = 1; n <= b.binCount; n++) if (!b.bins.get(n)?.length) empty.push(n);
+    return { name: b.name, slots: b.binCount, stacks, empty, startStacks: stacks.length, startEmpty: empty.length, count: b.count };
+  });
+  if (!boxes.length) throw new Error('No cards found.');
+  const byName = (x, y) => x.name.localeCompare(y.name, undefined, { numeric: true });
+  const order = [...boxes].sort((x, y) => y.stacks.length - x.stacks.length || y.count - x.count || byName(x, y));
 
-export function buildEmptyBoxPlan(allCards, sourceBox) {
-  const boxes = boxLayouts(allCards);
-  const src = boxes.get(sourceBox);
-  if (!src) throw new Error(`No cards found for box ${sourceBox}`);
-  const stacks = [...src.bins.entries()]
-    .filter(([, l]) => l.length)
-    .sort((a, b) => a[0] - b[0])
-    .map(([bin, cards]) => ({ bin, cards }));
+  // pair the emptiest box's stacks with the fullest boxes' empty bins
+  const taken = new Map(); // source box -> [{ stack, slot }]
+  let lo = 0;
+  let hi = order.length - 1;
+  while (lo < hi) {
+    const src = order[hi];
+    const dst = order[lo];
+    if (!src.stacks.length) { hi--; continue; }
+    if (!dst.empty.length) { lo++; continue; }
+    const stack = src.stacks.pop(); // from the back, so a box left part full keeps its front
+    src.empty.push(stack.bin);
+    const slot = { box: dst.name, bin: dst.empty.shift() };
+    dst.stacks.push({ bin: slot.bin, cards: stack.cards }); // counts if this box ends up keeping the free bins
+    if (!taken.has(src.name)) taken.set(src.name, []);
+    taken.get(src.name).push({ stack, slot });
+  }
+  const keeper = order[lo]; // the one box left with free bins (if any)
 
-  // destination bins, per box
-  const dests = [...boxes.values()]
-    .filter((b) => b.name !== sourceBox)
-    .map((b) => {
-      const empty = [];
-      const partial = [];
-      for (let n = 1; n <= b.binCount; n++) {
-        const have = b.bins.get(n)?.length || 0;
-        if (have === 0) empty.push(n);
-        else if (have < b.capacity) partial.push({ bin: n, have, room: b.capacity - have, last: b.bins.get(n)[have - 1] });
-      }
-      return { box: b, empty, partial };
-    })
-    .sort((a, b) => b.empty.length - a.empty.length || a.box.name.localeCompare(b.box.name, undefined, { numeric: true }));
-
+  // walk order: emptiest source first, its bins front to back, into the
+  // destination bins in the order they were handed out
   const moves = [];
-  let i = 0;
-  for (const d of dests) {
-    for (const bin of d.empty) {
-      if (i >= stacks.length) break;
-      const s = stacks[i];
-      if (s.cards.length > d.box.capacity) break; // oversize stack: leave for later
-      moves.push({ from: s.bin, cards: s.cards, toBox: d.box.name, toBin: bin, toHave: 0, after: null });
-      i++;
+  for (const k of [...taken.keys()]) {
+    const pairs = taken.get(k);
+    const stacks = pairs.map((p) => p.stack).sort((x, y) => x.bin - y.bin);
+    pairs.forEach((p, n) => moves.push({ fromBox: k, from: stacks[n].bin, cards: stacks[n].cards, toBox: p.slot.box, toBin: p.slot.bin, toHave: 0, after: null }));
+  }
+  // tidy the keeper: its back stacks fill its own gaps, front to back
+  let compacted = 0;
+  if (keeper) {
+    const holes = keeper.empty.slice().sort((x, y) => x - y);
+    keeper.stacks.sort((x, y) => x.bin - y.bin);
+    while (holes.length && keeper.stacks.length && holes[0] < keeper.stacks[keeper.stacks.length - 1].bin) {
+      const hole = holes.shift();
+      const stack = keeper.stacks.pop();
+      moves.push({ fromBox: keeper.name, from: stack.bin, cards: stack.cards, toBox: keeper.name, toBin: hole, toHave: 0, after: null });
+      keeper.stacks.push({ bin: hole, cards: stack.cards });
+      keeper.stacks.sort((x, y) => x.bin - y.bin);
+      holes.push(stack.bin);
+      holes.sort((x, y) => x - y);
+      compacted++;
     }
+    keeper.empty = holes;
   }
-  const leftover = stacks.slice(i).sort((a, b) => b.cards.length - a.cards.length);
-  const unplaced = [];
-  const partials = dests.flatMap((d) => d.partial.map((p) => ({ ...p, box: d.box.name })));
-  for (const s of leftover) {
-    let best = null;
-    for (const p of partials) if (p.room >= s.cards.length && (!best || p.room < best.room)) best = p;
-    if (!best) { unplaced.push(s); continue; }
-    moves.push({ from: s.bin, cards: s.cards, toBox: best.box, toBin: best.bin, toHave: best.have, after: best.last });
-    best.have += s.cards.length;
-    best.room -= s.cards.length;
-    best.last = s.cards[s.cards.length - 1];
-  }
-
-  // walk order: destination box (in the order filled), then bin
-  const rank = new Map(dests.map((d, k) => [d.box.name, k]));
-  moves.sort((a, b) => rank.get(a.toBox) - rank.get(b.toBox) || a.toBin - b.toBin || a.from - b.from);
   for (const m of moves) {
     m.count = m.cards.length;
     m.firstCard = m.cards[0];
@@ -381,18 +388,30 @@ export function buildEmptyBoxPlan(allCards, sourceBox) {
     m.firstCopies = runCopies(m.cards, false);
     m.lastCopies = runCopies(m.cards, true);
   }
-  const moved = moves.reduce((n, m) => n + m.count, 0);
-  const toBoxes = [...new Set(moves.map((m) => m.toBox))];
+
+  const emptied = order.slice(lo + 1).filter((b) => b.startStacks > 0).map((b) => ({ name: b.name, stacks: b.startStacks, cards: b.count }));
+  const alreadyEmpty = order.slice(lo + 1).filter((b) => b.startStacks === 0).map((b) => b.name);
+  const keeperFree = keeper ? keeper.slots - keeper.stacks.length : 0;
+  const lastUsed = keeper?.stacks.length ? keeper.stacks[keeper.stacks.length - 1].bin : 0;
+  const crossBox = moves.filter((m) => m.fromBox !== m.toBox);
+  const toBoxes = [...new Set(crossBox.map((m) => m.toBox))].map((name) => {
+    const list = crossBox.filter((m) => m.toBox === name);
+    return { name, stacks: list.length, cards: list.reduce((n, m) => n + m.count, 0) };
+  });
   return {
     mode: 'empty',
-    box: sourceBox,
-    total: src.count,
-    stacks: stacks.length,
     moves,
-    moved,
-    toBoxes: toBoxes.map((name) => ({ name, stacks: moves.filter((m) => m.toBox === name).length, cards: moves.filter((m) => m.toBox === name).reduce((n, m) => n + m.count, 0) })),
-    unplaced: unplaced.map((s) => ({ bin: s.bin, count: s.cards.length })).sort((a, b) => a.bin - b.bin),
-    stays: unplaced.reduce((n, s) => n + s.cards.length, 0),
+    moved: moves.reduce((n, m) => n + m.count, 0),
+    stacksMoved: moves.length,
+    compacted,
+    emptied,
+    alreadyEmpty,
+    keeper: keeper && keeperFree > 0 ? { name: keeper.name, freeBins: keeperFree, from: lastUsed + 1, to: keeper.slots, contiguous: keeper.empty.every((n) => n > lastUsed) } : null,
+    fullBoxes: order.slice(0, lo).length + (keeper && keeperFree === 0 ? 1 : 0),
+    boxesWithFreeBefore: boxes.filter((b) => b.startEmpty > 0).length,
+    boxesWithFreeAfter: emptied.length + alreadyEmpty.length + (keeper && keeperFree > 0 ? 1 : 0),
+    freeBins: boxes.reduce((n, b) => n + b.startEmpty, 0),
+    toBoxes,
   };
 }
 

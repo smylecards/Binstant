@@ -55,7 +55,7 @@ function showResume() {
   $('resume').hidden = !saved;
   if (saved) {
     const done = isComplete();
-    const what = isEmptyMode() ? `Empty box ${saved.plan.box}` : `Box ${saved.plan.box}`;
+    const what = planLabel(saved);
     $('resume-title').textContent = done ? `${what} ✓ complete` : what;
     $('resume-sub').textContent = done
       ? `Download its ${isEmptyMode() ? 'moved cards' : 'updated'} CSV, or pick the next box below.`
@@ -128,42 +128,59 @@ function renderBoxes(boxes) {
 }
 
 // Empty-a-box list: fewest cards first, the least full marked as the suggestion.
+// Combine free space: one plan across every box, so the list is information
+// (free bins per box) under a single button.
 function renderEmptyBoxes(boxes) {
-  $('file-status').textContent = 'Empty a box: move its bins, as whole stacks, into empty bins in the other boxes. Least full first.';
+  const spread = boxes.filter((b) => b.freeBins > 0 && b.stacks > 0);
+  const free = boxes.reduce((n, b) => n + b.freeBins, 0);
+  $('file-status').textContent = `${plural(free, 'free bin')} ${spread.length === 1 ? 'is' : 'are'} spread over ${plural(spread.length, 'box', 'boxes')} with cards in them. `
+    + 'This moves whole bins into the empty bins of the fullest boxes, emptying the least full boxes, so the free bins end up in as few boxes as possible.';
   const list = $('csv-boxes');
   list.innerHTML = '';
+  const top = document.createElement('li');
+  top.className = 'plan-row';
+  const go = document.createElement('button');
+  go.className = 'primary';
+  go.textContent = 'Plan it';
+  go.disabled = spread.length <= 1;
+  if (go.disabled) go.textContent = 'Free bins are already in one box';
+  go.addEventListener('click', () => requestPlan('empty'));
+  top.append(go);
+  list.append(top);
   const emptied = finishedBoxes(EMPTIED);
-  [...boxes].sort((a, b) => a.count - b.count).forEach((b, k) => {
+  [...boxes].sort((a, b) => b.freeBins - a.freeBins || a.name.localeCompare(b.name, undefined, { numeric: true })).forEach((b) => {
     const li = document.createElement('li');
-    const btn = document.createElement('button');
-    btn.innerHTML = '<span class="bn"></span><span class="bc"></span><span class="bp"></span>';
-    btn.querySelector('.bn').textContent = b.name;
-    btn.querySelector('.bc').textContent = `${b.count.toLocaleString()} cards · ${b.usedBins} bins in use`;
-    const bp = btn.querySelector('.bp');
+    const row = document.createElement('div');
+    row.className = 'box-row';
+    row.innerHTML = '<span class="bn"></span><span class="bc"></span><span class="bp"></span>';
+    row.querySelector('.bn').textContent = b.name;
+    row.querySelector('.bc').textContent = `${b.count.toLocaleString()} cards · ${b.stacks} bins in use`;
+    const bp = row.querySelector('.bp');
     if (emptied[b.name] && b.count) {
       bp.textContent = `✓ emptied ${shortDate(emptied[b.name].at)}`;
       bp.classList.add('finished');
-    } else if (k === 0 && b.count) {
-      bp.textContent = 'least full';
-      bp.classList.add('started');
-    } else bp.textContent = '›';
-    btn.addEventListener('click', () => requestPlan('empty', b.name));
-    li.append(btn);
+    } else {
+      bp.textContent = b.freeBins ? `${b.freeBins} free` : 'full';
+      if (b.freeBins) bp.classList.add('started');
+    }
+    li.append(row);
     list.append(li);
   });
 }
+
+const planLabel = (p) => (p?.mode === 'empty' ? 'Combine free space' : `Box ${p?.plan?.box}`);
 
 // ---- 2. plan + summary --------------------------------------------------------------------
 
 function confirmReplace(label) {
   const unfinished = saved && !isComplete() && (saved.done.length || saved.index);
-  return !unfinished || confirm(`${isEmptyMode() ? 'Emptying' : 'Box'} ${saved.plan.box} isn't finished (${saved.done.length} of ${saved.steps.length} steps done). Replace it with ${label}?`);
+  return !unfinished || confirm(`${planLabel(saved)} isn't finished (${saved.done.length} of ${saved.steps.length} steps done). Replace it with ${label}?`);
 }
 
 // The server builds the plan from live data and saves it for every device.
-async function requestPlan(planMode, boxName) {
-  if (!confirmReplace(`${planMode === 'empty' ? 'emptying box' : 'box'} ${boxName}`)) return;
-  loading(`Planning ${boxName}…`);
+async function requestPlan(planMode, boxName = '') {
+  if (!confirmReplace(planMode === 'empty' ? 'a new free space plan' : `box ${boxName}`)) return;
+  loading(planMode === 'empty' ? 'Planning…' : `Planning ${boxName}…`);
   try {
     const { rev, value } = await api('/api/plans', {
       method: 'POST',
@@ -185,23 +202,30 @@ async function requestPlan(planMode, boxName) {
 
 function renderEmptySummary(add) {
   const p = saved.plan;
-  $('summary-title').textContent = `Empty box ${p.box}`;
+  $('summary-title').textContent = 'Combine free space';
   $('download-btn').textContent = 'Download moved cards CSV';
   $('download-btn').hidden = !saved.csvName || !p.moved;
   $('download-note').hidden = !!saved.csvName || !p.moved;
   $('start-btn').textContent = 'Start moving';
   $('start-btn').hidden = !p.moved;
   if (!p.moved) {
-    add(p.total ? 'None of its bins fit anywhere else right now.' : 'This box is already empty.');
+    add('The free bins are already in as few boxes as they can be. Nothing to move.');
     return;
   }
-  add(p.stays
-    ? `Moves <b>${p.moved.toLocaleString()}</b> of ${p.total.toLocaleString()} cards (${plural(p.stacks - p.unplaced.length, 'stack')}). <b>${p.stays.toLocaleString()}</b> cards in ${plural(p.unplaced.length, 'bin')} have nowhere to go and stay: bins ${p.unplaced.map((u) => u.bin).join(', ')}.`
-    : `Moves all <b>${p.total.toLocaleString()}</b> cards (${plural(p.stacks, 'stack')}). Box ${p.box} ends up empty.`);
-  add(`Each stack moves whole: take every card in the bin and put it in the bin shown, in the same order.${p.intoPartial ? ` ${plural(p.intoPartial, 'stack')} go behind cards already in a bin.` : ''}`);
-  const rows = p.toBoxes.map((b) => `<li><b>${b.name}</b>: ${plural(b.stacks, 'stack')}, ${b.cards.toLocaleString()} cards</li>`).join('');
-  add(`Into ${plural(p.toBoxes.length, 'box', 'boxes')}, one at a time:<ul class="dest-list">${rows}</ul>`);
-  add('<span class="muted">Afterwards, update Card Chaos with the moved cards CSV before placing dividers.</span>');
+  if (!p.emptied) { // planned by the earlier "Empty a box"
+    add(`Moves box ${p.box}'s bins into other boxes (planned with the earlier version). Plan again for a free space plan across every box.`);
+    return;
+  }
+  add(`<b>Now:</b> ${plural(p.freeBins, 'free bin')} spread over ${plural(p.boxesWithFreeBefore, 'box', 'boxes')}.<br><b>After:</b> ${afterText(p)}`);
+  add(`Moves <b>${plural(p.stacksMoved, 'bin')}</b> (${p.moved.toLocaleString()} cards), each as a whole stack: take every card in the bin and put it in the bin shown, in the same order.`);
+  const emptiedRows = p.emptied.map((b) => `<li><b>${b.name}</b>: all ${plural(b.stacks, 'bin')} move out</li>`);
+  const keeperOut = p.keeper ? p.stacksMoved - p.compacted - p.emptied.reduce((n, b) => n + b.stacks, 0) : 0;
+  if (p.keeper && keeperOut > 0) emptiedRows.push(`<li><b>${p.keeper.name}</b>: its back ${plural(keeperOut, 'bin')} move out</li>`);
+  if (emptiedRows.length) add(`Taken from, in this order:<ul class="dest-list">${emptiedRows.join('')}</ul>`);
+  const rows = p.toBoxes.map((b) => `<li><b>${b.name}</b>: ${plural(b.stacks, 'bin')}</li>`).join('');
+  if (rows) add(`Into the empty bins of:<ul class="dest-list">${rows}</ul>`);
+  if (p.compacted) add(`Then ${plural(p.compacted, 'bin')} in ${p.keeper.name} move forward into its own gaps, so its free bins are together at the back.`);
+  add('<span class="muted">Afterwards, import the moved cards CSV into Card Chaos before placing dividers.</span>');
 }
 
 function renderSummary() {
@@ -286,7 +310,7 @@ async function fetchImages() {
 function openWalk(index) {
   show('walk-view');
   saved.index = Math.min(Math.max(index || 0, 0), saved.steps.length - 1);
-  $('walk-title').textContent = isEmptyMode() ? `Emptying ${saved.plan.box}` : `Box ${saved.plan.box}`;
+  $('walk-title').textContent = isEmptyMode() ? 'Combine free space' : `Box ${saved.plan.box}`;
   render();
   fetchImages();
 }
@@ -348,11 +372,16 @@ function render(direction) {
 
   const notes = [];
   if (isMove) {
-    $('bar-head').innerHTML = `Bin ${s.from} → ${s.toBox} · bin ${s.toBin}<br><b>all ${s.count}</b>`;
-    notes.push(`Take every card from ${saved.plan.box} bin ${s.from}.`);
-    notes.push(s.toHave ? `Put them behind ${s.after.name} (${s.toHave} already in bin ${s.toBin}).` : `Bin ${s.toBin} is empty.`);
+    const fromBox = s.fromBox || saved.plan.box;
+    const same = fromBox === s.toBox;
+    $('bar-head').innerHTML = same
+      ? `${fromBox}: bin ${s.from} → bin ${s.toBin}<br><b>all ${s.count}</b>`
+      : `${fromBox} bin ${s.from}<br>→ ${s.toBox} bin ${s.toBin}<br><b>all ${s.count}</b>`;
     const prev = saved.steps[saved.index - 1];
-    if (!prev || prev.toBox !== s.toBox) notes.unshift(`Now box ${s.toBox}.`);
+    if (!prev || (prev.fromBox || saved.plan.box) !== fromBox) notes.push(`Now taking from ${fromBox}.`);
+    if (!prev || prev.toBox !== s.toBox) notes.push(`Now filling ${s.toBox}.`);
+    notes.push(`Take every card from bin ${s.from}.`);
+    notes.push(s.toHave ? `Put them behind ${s.after.name} (${s.toHave} already in bin ${s.toBin}).` : `Bin ${s.toBin} is empty.`);
   } else if (s.kind === 'pull') {
     $('bar-head').innerHTML = s.all
       ? `Pull bin ${s.bin}: <b>all ${s.count}</b>`
@@ -469,14 +498,26 @@ function showFinish() {
 function showEmptyFinish() {
   const p = saved.plan;
   const emptied = finishedBoxes(EMPTIED);
-  emptied[p.box] = { at: emptied[p.box]?.at || Date.now(), moved: p.moved };
+  for (const b of p.emptied || [{ name: p.box, cards: p.moved }]) emptied[b.name] = { at: emptied[b.name]?.at || Date.now(), moved: b.cards };
   sync.set(EMPTIED, emptied);
-  $('finish-title').textContent = p.stays ? `Box ${p.box} mostly emptied ✓` : `Box ${p.box} emptied ✓`;
-  const into = p.toBoxes.map((b) => `${b.name} (${b.stacks})`).join(', ');
-  $('finish-text').textContent = `${p.moved.toLocaleString()} cards moved into ${into}.${p.stays ? ` ${p.stays} cards stay in bins ${p.unplaced.map((u) => u.bin).join(', ')}.` : ''}`;
+  $('finish-title').textContent = p.emptied ? 'Free space combined ✓' : `Box ${p.box} emptied ✓`;
+  $('finish-text').textContent = p.emptied ? `${plural(p.stacksMoved, 'bin')} moved. ${afterText(p).replace(/<[^>]+>/g, '')}` : `${p.moved.toLocaleString()} cards moved.`;
   $('finish-download').textContent = 'Download moved cards CSV';
   $('finish-download').hidden = !saved.csvName;
   show('finish-view');
+}
+
+// "F 5012 empty, 112 free bins in E 5001 (bins 14–125), the other 16 boxes full."
+function afterText(p) {
+  const parts = [];
+  const empties = [...p.emptied.map((b) => b.name), ...p.alreadyEmpty];
+  if (empties.length) parts.push(`<b>${empties.join(', ')}</b> ${empties.length === 1 ? 'is' : 'are'} empty`);
+  if (p.keeper) {
+    const where = p.keeper.contiguous ? ` (bins ${p.keeper.from}–${p.keeper.to})` : '';
+    parts.push(`<b>${plural(p.keeper.freeBins, 'free bin')}</b> in ${p.keeper.name}${where}`);
+  }
+  parts.push(`the other ${plural(p.fullBoxes, 'box', 'boxes')} ${p.fullBoxes === 1 ? 'is' : 'are'} full`);
+  return `${parts.join(', ')}.`;
 }
 
 $('finish-download').addEventListener('click', () => $('download-btn').click());
