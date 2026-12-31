@@ -529,8 +529,8 @@ const esc = (t) => String(t).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&
 
 function settingsText(st) {
   if (!st) return 'the same settings as before';
-  const parts = [`${(st.maxSize || 0).toLocaleString()} cards`, `${st.binCapacity} per bin`, `${st.numRows} rows`];
-  if (st.row != null || st.column != null) parts.push(`row ${st.row ?? '–'}, column ${st.column ?? '–'}`);
+  const parts = [`${(st.maxSize || 0).toLocaleString()} cards`, `${st.binCapacity} cards per bin`, `Num Rows ${st.numRows}`];
+  if (st.row != null || st.column != null) parts.push(`box location column ${st.column ?? '–'}, row ${st.row ?? '–'}`);
   if (st.letterLabels) parts.push('letter bin labels');
   return parts.join(', ');
 }
@@ -546,7 +546,7 @@ function checklistItems() {
   for (const b of cc.rebuild) {
     items.push({ key: `box:${b.name}`, html: `<b>Delete box ${esc(b.name)}</b>, then create a new empty box named <b>${esc(b.name)}</b> (${esc(settingsText(b.settings))}). It has no cards in the CSV, so the import won\u2019t clear it.` });
   }
-  items.push({ key: 'import', html: `<b>Import the CSV</b> as a bulk replace (${plural(cc.importRows, 'card')}): every box in it is replaced with its rows.` });
+  items.push({ key: 'import', html: `<b>Import the CSV</b> as a bulk replace (${plural(cc.importRows, 'card')}): every box in it is replaced with the cards the file lists for it.` });
   items.push({ key: 'check', auto: true, action: { label: 'Check now', run: runCheck }, html: '<b>Check Card Chaos</b>: reloads it and compares every bin the plan touched.' });
   return items;
 }

@@ -91,15 +91,20 @@ stack's first and last card, with a note when you move on to the next box.
 
 ### Updating Card Chaos afterwards
 
+(A note on "rows": in the CSV a line is one card. A box's *Num Rows* setting is
+the rows of bins inside the box, and its *Column*/*Row* is where the box sits.
+The plans work in bins and cards; Column/Row only change when a card moves to
+another box.)
+
 Both kinds of plan download the **whole inventory as it will be after the
-moves**: one row per card, for a bulk import that replaces every box in the
-file with its rows. Moved cards have their new Box, Bin, Column, Row and
-Location, and the old location in an added "Previous Location" column. Rows run
+moves**: one line per card, for a bulk import that replaces every box in the
+file with the cards listed for it. Moved cards have their new Box, Bin, Column, Row and
+Location, and the old location in an added "Previous Location" column. Lines run
 in box, bin and stack order, and Card Order is renumbered 1..N in that order,
 the way Card Chaos numbers its export. Cost batches carry over through the Cost
 ID column.
 
-A box left with no cards has no rows in the file, so the import can't clear
+A box left with no cards has no lines in the file, so the import can't clear
 it. Those boxes are deleted and recreated empty by hand.
 
 The finish screen has a checklist, shared across devices like the rest of the
