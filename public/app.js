@@ -329,6 +329,5 @@ function route() {
 }
 window.addEventListener('hashchange', route);
 sync.load().then(() => {
-  $('durable-note').hidden = sync.isDurable();
   route();
 });

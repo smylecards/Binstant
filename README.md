@@ -111,7 +111,17 @@ redeploys, so progress is saved to a **private GitHub repository** instead:
    Save; Render redeploys.
 
 Until both are set, a yellow note at the top of the pages says progress only
-lasts until the server restarts. The repository gets `state.json` (progress)
+lasts until the server restarts.
+
+The pages also warn you about the token:
+
+- **Yellow, from 14 days before it expires:** the expiry date, which GitHub
+  reports each time the app saves. Regenerate the token on GitHub (same
+  settings, new value) and paste it into `GITHUB_TOKEN` on Render.
+- **Red, when saving fails** (expired or revoked token, deleted repository,
+  GitHub outage): what GitHub said and since when. The server keeps retrying
+  every 30 seconds and holds changes in memory, so fixing it soon loses
+  nothing; a restart before then does. The repository gets `state.json` (progress)
 and `consolidate.csv.gz` (the current plan's CSV). Changes are saved within a
 couple of seconds, and on shutdown.
 

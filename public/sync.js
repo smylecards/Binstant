@@ -7,6 +7,8 @@ const sending = new Set();
 const listeners = new Set();
 let durable = true;
 let loaded = false;
+let health = {};
+let unavailable = false;
 
 async function request(path, options) {
   const res = await fetch(path, { ...options, headers: { Accept: 'application/json', ...(options?.headers || {}) } });
@@ -89,6 +91,10 @@ export function flush() {
 async function refresh(notify = true) {
   const body = await request('/api/state');
   durable = body.durable !== false;
+  health = body.health || {};
+  unavailable = !!body.unavailable;
+  renderNote();
+  if (unavailable) return; // the server couldn't read saved progress: keep what we have
   const changed = [];
   const remote = body.keys || {};
   for (const [key, entry] of Object.entries(remote)) {
@@ -105,6 +111,33 @@ async function refresh(notify = true) {
     }
   }
   if (notify && changed.length) for (const fn of listeners) fn(changed);
+}
+
+// The note at the top of each page: progress not kept, not saving, or the
+// GitHub token running out.
+const WARN_DAYS = 14;
+function renderNote() {
+  const el = document.getElementById('store-note');
+  if (!el) return;
+  const day = (iso) => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  const time = (iso) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const fix = 'Make a new token on GitHub (or regenerate this one) and paste it into GITHUB_TOKEN on Render.';
+  let text = '';
+  let bad = false;
+  const daysLeft = health.tokenExpires ? Math.ceil((new Date(health.tokenExpires) - Date.now()) / 86_400_000) : null;
+  if (!durable) {
+    text = 'Progress is only kept until the server restarts. Add GITHUB_TOKEN and DATA_REPO on Render to keep it (see README).';
+  } else if (health.error || unavailable) {
+    bad = true;
+    const expired = daysLeft != null && daysLeft <= 0;
+    text = `Progress isn't being saved${health.errorAt ? ` (since ${time(health.errorAt)})` : ''}: ${expired ? 'the GitHub token has expired.' : `GitHub said "${(health.error || 'unavailable').slice(0, 120)}".`} `
+      + `${expired || /\b40[13]\b/.test(health.error || '') ? fix : 'It retries every 30 seconds.'} Until then, changes are lost when the server restarts.`;
+  } else if (daysLeft != null && daysLeft <= WARN_DAYS) {
+    text = `The GitHub token that saves your progress expires ${daysLeft <= 1 ? 'within a day' : `in ${daysLeft} days`} (${day(health.tokenExpires)}). ${fix}`;
+  }
+  el.hidden = !text;
+  el.textContent = text;
+  el.classList.toggle('bad', bad);
 }
 
 export function onChange(fn) {

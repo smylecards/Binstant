@@ -125,3 +125,53 @@ test('store writes to a GitHub repo with the file sha', async () => {
     server.close();
   }
 });
+
+test('token expiry dates from GitHub are understood', async () => {
+  const { parseExpiry } = await freshStore({});
+  assert.equal(parseExpiry('2027-12-31 12:00:00 UTC'), '2027-12-31T12:00:00.000Z');
+  assert.equal(parseExpiry('2027-12-31 04:00:00 -0800'), '2027-12-31T12:00:00.000Z');
+  assert.equal(parseExpiry(''), null);
+  assert.equal(parseExpiry('soon'), null);
+});
+
+test('store reports the token expiry and save failures', async () => {
+  let mode = 'ok';
+  const server = http.createServer(async (req, res) => {
+    for await (const _ of req);
+    res.setHeader('github-authentication-token-expiration', '2027-01-05 00:00:00 UTC');
+    if (mode === 'expired') {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      return res.end('{"message":"Bad credentials"}');
+    }
+    if (req.method === 'GET') { res.writeHead(404); return res.end('{}'); }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end('{"content":{"sha":"s1"}}');
+  });
+  await new Promise((r) => server.listen(0, r));
+  const env = { GITHUB_TOKEN: 'tok', DATA_REPO: 'me/data', GITHUB_API_URL: `http://localhost:${server.address().port}` };
+  try {
+    const store = await freshStore(env);
+    let st = await store.getState();
+    assert.equal(st.health.tokenExpires, '2027-01-05T00:00:00.000Z');
+    assert.equal(st.health.error, null);
+    mode = 'expired';
+    await store.setKey('walk:A 1', { done: [1] });
+    await assert.rejects(store.flush(), /401/);
+    st = await store.getState();
+    assert.match(st.health.error, /401/);
+    assert.ok(st.health.errorAt);
+    assert.deepEqual(st.keys['walk:A 1'].value, { done: [1] }); // still held in memory
+    mode = 'ok';
+    await store.flush(); // retried: saved, error cleared
+    assert.equal(store.getHealth().error, null);
+
+    // a fresh start with a bad token: the page still gets an answer
+    mode = 'expired';
+    const cold = await freshStore(env);
+    st = await cold.getState();
+    assert.equal(st.unavailable, true);
+    assert.match(st.health.error, /401/);
+  } finally {
+    server.close();
+  }
+});

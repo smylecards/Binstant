@@ -574,7 +574,6 @@ sync.onChange((keys) => {
 });
 
 sync.load().then(() => {
-  $('durable-note').hidden = sync.isDurable();
   showResume();
   loadInventory();
 });
