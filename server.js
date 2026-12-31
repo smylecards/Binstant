@@ -160,6 +160,9 @@ const server = http.createServer(async (req, res) => {
       return res.end();
     }
 
+    // which commit is deployed; nothing else (Render sets RENDER_GIT_COMMIT)
+    if (p === '/version') return send(res, 200, { commit: (process.env.RENDER_GIT_COMMIT || 'local').slice(0, 7) });
+
     const isPublicAsset = p === '/style.css' || p === '/manifest.webmanifest' || p === '/icon.svg';
     if (!authed(req) && !isPublicAsset) {
       if (p.startsWith('/api/')) return send(res, 401, { error: 'Not signed in' });
