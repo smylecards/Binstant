@@ -6,7 +6,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import zlib from 'node:zlib';
 import { recordsToRows, buildInventory, HEADER } from '../lib/inventory.js';
-import { createPlan, checkPlan } from '../lib/plans.js';
+import { createPlan, checkPlan, precheckPlan } from '../lib/plans.js';
 
 const boxes = [
   { box_name: 'B 2', max_size: 250, bin_capacity: 50, num_rows: 5, box_row: null, box_column: null },
@@ -230,4 +230,37 @@ test('a box that gives up only some bins comes back whole in the CSV, each card 
   const boxCol = inv.header.indexOf('Box');
   const binCol = inv.header.indexOf('Bin');
   assert.deepEqual([...new Set(rows.slice(1).map((r) => `${r[boxCol]}|${r[binCol]}`))], ['A|4', 'B|1']);
+});
+
+test('before deleting, the CSV is compared card for card with the boxes to delete', async () => {
+  nextId = 1;
+  const two = [{ box_name: 'A', max_size: 200, bin_capacity: 50, num_rows: 4 }, { box_name: 'B', max_size: 200, bin_capacity: 50, num_rows: 4 }];
+  const records = [];
+  const fill = (box, bin, n) => { for (let i = 0; i < n; i++) records.push(rec(box, bin, `${box}-${bin}-${i}`)); };
+  fill('A', 1, 50); fill('A', 2, 50); fill('A', 3, 50);
+  fill('B', 1, 7); fill('B', 2, 8);
+  const inv = buildInventory(two, records);
+  const { saved, idsGz } = await createPlan(inv, 'empty', '', { resolve: async () => new Map() });
+  const ids = JSON.parse(zlib.gunzipSync(idsGz).toString('utf8'));
+  assert.equal(ids.plan, saved.id);
+  assert.deepEqual(saved.cardChaos.before, { total: 165, boxes: [{ name: 'B', count: 15 }] });
+
+  let pre = precheckPlan(saved, inv, ids);
+  assert.equal(pre.ok, true);
+  assert.equal(pre.csvRows, 15);
+  assert.equal(pre.liveTotal, 15);
+
+  // one card sold from B, one new card added to B
+  const sold = records.find((r) => r.box_name === 'B');
+  const changed = records.filter((r) => r !== sold).concat([{ ...rec('B', 1, 'New Card'), id: 999 }]);
+  pre = precheckPlan(saved, buildInventory(two, changed), ids);
+  assert.equal(pre.ok, false);
+  assert.equal(pre.liveTotal, 15); // same count, different cards: still caught
+  assert.deepEqual(pre.missing.map((c) => c.name), [sold.card_name]);
+  assert.deepEqual(pre.extra.map((c) => c.name), ['New Card']);
+
+  // after B was deleted: everything missing
+  pre = precheckPlan(saved, buildInventory(two, records.filter((r) => r.box_name !== 'B')), ids);
+  assert.equal(pre.liveTotal, 0);
+  assert.equal(pre.missingCount, 15);
 });

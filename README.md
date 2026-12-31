@@ -103,11 +103,17 @@ The finish screen has a checklist, shared across devices like the rest of the
 progress:
 
 1. Download the import CSV (before deleting anything).
-2. For each box listed: delete it, then create a new empty box with the same
+2. **Confirm the CSV**, just before deleting: reloads Card Chaos and checks
+   that the CSV's card count equals what Card Chaos has in the boxes about to be
+   deleted, and that they're the same cards as when the plan was made (by Card
+   Chaos card id). If anything was sold or added since, it names the cards; plan
+   again and download the new CSV before deleting.
+3. For each box listed: delete it, then create a new empty box with the same
    name and the settings shown.
-3. Import the CSV.
-4. **Check Card Chaos** reloads the live data and compares the card count of
-   every bin the plan touched. A box at twice the expected count usually wasn't
+4. Import the CSV.
+5. **Check Card Chaos** reloads the live data and compares the card count of
+   every bin the plan touched, and the whole inventory's total with the total
+   when the plan was made. A box at twice the expected count usually wasn't
    deleted first; zero means the import hasn't run.
 
 ## Progress on every device

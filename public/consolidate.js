@@ -538,13 +538,18 @@ function settingsText(st) {
 function checklistItems() {
   const cc = saved.cardChaos;
   if (!cc) return [];
+  const names = cc.rebuild.map((b) => esc(b.name)).join(' and ');
   const items = [{ key: 'download', html: '<b>Download the import CSV</b> before deleting anything, so nothing can be lost.' }];
+  items.push({
+    key: 'precheck', auto: true, action: { label: 'Compare now', run: runPrecheck },
+    html: `<b>Confirm the CSV</b>: compares its ${plural(cc.importRows, 'card')} with the cards Card Chaos has in ${names} right now. Do this just before deleting.`,
+  });
   for (const b of cc.rebuild) {
     const back = b.stays ? ` The import puts its ${b.stays.toLocaleString()} remaining cards back.` : '';
     items.push({ key: `box:${b.name}`, html: `<b>Delete box ${esc(b.name)}</b>, then create a new empty box named <b>${esc(b.name)}</b> (${esc(settingsText(b.settings))}).${back}` });
   }
   items.push({ key: 'import', html: `<b>Import the CSV</b> into Card Chaos (${plural(cc.importRows, 'card')}).` });
-  items.push({ key: 'check', html: '<b>Check Card Chaos</b>: reloads it and compares every bin the plan touched.', auto: true });
+  items.push({ key: 'check', auto: true, action: { label: 'Check now', run: runCheck }, html: '<b>Check Card Chaos</b>: reloads it and compares every bin the plan touched.' });
   return items;
 }
 
@@ -552,7 +557,7 @@ function ccPreview() {
   const cc = saved.cardChaos;
   if (!cc) return '';
   const names = cc.rebuild.map((b) => esc(b.name)).join(', ');
-  return `<span class="tag">After</span> In Card Chaos: download the CSV, delete ${cc.rebuild.length === 1 ? 'box' : 'boxes'} ${names} and recreate ${cc.rebuild.length === 1 ? 'it' : 'them'} empty, then import the CSV (${plural(cc.importRows, 'card')}). The finish screen walks you through it.`;
+  return `<span class="tag">After</span> In Card Chaos: download the CSV, confirm it matches, delete ${cc.rebuild.length === 1 ? 'box' : 'boxes'} ${names} and recreate ${cc.rebuild.length === 1 ? 'it' : 'them'} empty, then import the CSV (${plural(cc.importRows, 'card')}). The finish screen walks you through it.`;
 }
 
 function tick(key, value) {
@@ -565,7 +570,8 @@ function tick(key, value) {
 function renderChecklist() {
   const items = checklistItems();
   $('cc-box').hidden = !items.length;
-  $('check-btn').hidden = !items.length;
+  $('check-btn').hidden = true; // the checks run from their own items
+  $('check-result').hidden = true;
   $('finish-after').textContent = items.length ? 'Then place the dividers with the divider walk.' : 'Next: place the dividers with the divider walk.';
   const ol = $('cc-list');
   ol.innerHTML = '';
@@ -580,48 +586,77 @@ function renderChecklist() {
     btn.textContent = done ? '✓' : '';
     btn.disabled = !!it.auto;
     btn.addEventListener('click', () => tick(it.key, !done));
-    const span = document.createElement('span');
-    span.innerHTML = it.html;
-    li.append(btn, span);
+    const body = document.createElement('div');
+    body.innerHTML = `<span>${it.html}</span>`;
+    if (it.action) {
+      const run = document.createElement('button');
+      run.className = 'cc-run';
+      run.textContent = it.action.label;
+      run.addEventListener('click', it.action.run);
+      body.append(run);
+    }
+    const result = it.key === 'precheck' ? precheckHtml() : it.key === 'check' ? checkHtml() : '';
+    if (result) body.insertAdjacentHTML('beforeend', result);
+    li.append(btn, body);
     ol.append(li);
   }
-  renderCheck();
 }
 
-function renderCheck() {
-  const el = $('check-result');
+const cardLine = (c) => `${esc(c.name)}${c.set ? ` (${esc(c.set)})` : ''} · ${esc(c.box)} bin ${c.bin}`;
+
+function precheckHtml() {
+  const c = saved.precheck;
+  if (!c) return '';
+  const counts = c.boxes.map((b) => `${esc(b.name)} ${b.now.toLocaleString()}`).join(' + ');
+  const sums = `CSV: <b>${c.csvRows.toLocaleString()}</b> cards. Card Chaos now: ${counts} = <b>${c.liveTotal.toLocaleString()}</b>.`;
+  if (c.ok) return `<div class="check-result ok">✓ They match, card for card. ${sums} Safe to delete.<div class="small">Compared ${when(c.at)}</div></div>`;
+  const list = (title, n, cards) => (n ? `<p>${title} (${n.toLocaleString()}):</p><ul>${cards.map((x) => `<li>${cardLine(x)}</li>`).join('')}${n > cards.length ? `<li>and ${(n - cards.length).toLocaleString()} more</li>` : ''}</ul>` : '');
+  const allGone = c.liveTotal === 0;
+  const advice = allGone
+    ? 'Those boxes are already empty in Card Chaos, so this check only works before deleting. If you just deleted them, carry on with the import.'
+    : 'Card Chaos changed since this plan was made. <b>Don\u2019t delete yet</b>: go back to the box list, plan again, and download the new CSV.';
+  return `<div class="check-result bad">They don\u2019t match. ${sums}${list('In the plan but no longer in Card Chaos (sold or removed?)', c.missingCount, c.missing)}${list('In Card Chaos but not in the plan (added since?)', c.extraCount, c.extra)}<p>${advice}</p><div class="small">Compared ${when(c.at)}</div></div>`;
+}
+
+function checkHtml() {
   const c = saved.check;
-  el.hidden = !c;
-  if (!c) return;
-  el.className = `check-result ${c.ok ? 'ok' : 'bad'}`;
-  const head = c.ok
-    ? `✓ Card Chaos matches the plan: ${plural(c.boxes.length, 'box', 'boxes')} checked.`
-    : `Card Chaos doesn't match yet in ${plural(c.boxes.filter((b) => !b.ok).length, 'box', 'boxes')}:`;
-  const rows = c.ok ? '' : c.boxes.filter((b) => !b.ok).map((b) => {
+  if (!c) return '';
+  const totals = c.totalBefore != null
+    ? ` Whole inventory: ${c.totalNow.toLocaleString()} cards now, ${c.totalBefore.toLocaleString()} when planned${c.totalNow === c.totalBefore ? ' ✓' : ` (${c.totalNow > c.totalBefore ? '+' : ''}${(c.totalNow - c.totalBefore).toLocaleString()})`}.`
+    : '';
+  if (c.ok) return `<div class="check-result ok">✓ Card Chaos matches the plan: ${plural(c.boxes.length, 'box', 'boxes')} checked.${totals}<div class="small">Checked ${when(c.at)}</div></div>`;
+  const rows = c.boxes.filter((b) => !b.ok).map((b) => {
     const bins = b.diffs.map((d) => `bin ${d.bin}: ${d.actual} (expected ${d.expected})`).join('; ');
     const more = b.moreDiffs ? `; ${b.moreDiffs} more bins` : '';
     return `<li><b>${esc(b.name)}</b>: ${b.actual.toLocaleString()} cards, expected ${b.expected.toLocaleString()}. ${esc(bins)}${more}</li>`;
   }).join('');
-  const hint = c.ok ? '' : '<p class="small">Twice the expected count usually means a box wasn&#39;t deleted first; zero means the import hasn&#39;t run yet. Cards sold in the meantime also show up here.</p>';
-  el.innerHTML = `<div>${head}</div>${rows ? `<ul>${rows}</ul>` : ''}${hint}<div class="small muted">Checked ${when(c.at)}</div>`;
+  return `<div class="check-result bad">Card Chaos doesn\u2019t match yet in ${plural(c.boxes.filter((b) => !b.ok).length, 'box', 'boxes')}:<ul>${rows}</ul>${totals ? `<p>${totals.trim()}</p>` : ''}<p class="small">Twice the expected count usually means a box wasn\u2019t deleted first; zero means the import hasn\u2019t run yet. Cards sold in the meantime also show up here.</p><div class="small">Checked ${when(c.at)}</div></div>`;
 }
 
-$('check-btn').addEventListener('click', async () => {
-  $('check-btn').disabled = true;
-  loading('Reloading Card Chaos and comparing… about 20 seconds.');
+async function runServerCheck(path, what) {
+  loading(`Reloading Card Chaos and ${what}… about 20 seconds.`);
   try {
-    const { rev, value, inventory: inv } = await api('/api/plans/check', { method: 'POST' });
+    const ticks = { ...(saved.cc || {}) }; // ticks made here may not have reached the server yet
+    const { rev, value, inventory: inv } = await api(path, { method: 'POST' });
     sync.accept(PLAN, value, rev);
     saved = value;
     inventory = inv;
+    const merged = { ...ticks };
+    for (const k of ['precheck', 'check']) if (k in (value.cc || {})) merged[k] = value.cc[k];
+    if (JSON.stringify(merged) !== JSON.stringify(value.cc || {})) {
+      saved.cc = merged;
+      persist();
+    }
     renderChecklist();
   } catch (err) {
-    alert(`Couldn't check: ${err.message}`);
+    alert(`Couldn't finish: ${err.message}`);
   } finally {
     loading(null);
-    $('check-btn').disabled = false;
   }
-});
+}
+const runPrecheck = () => runServerCheck('/api/plans/precheck', 'comparing it with the CSV');
+const runCheck = () => runServerCheck('/api/plans/check', 'comparing it with the plan');
+
 $('finish-steps').addEventListener('click', () => openWalk(saved.index));
 $('finish-next').addEventListener('click', () => {
   sync.set(PLAN, null);

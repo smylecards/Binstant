@@ -235,3 +235,9 @@ button.ghost { background: transparent; }
 .check-result.bad { border-color: #8a2c2c; background: #3d1717; color: #ffc9c9; }
 .check-result ul { margin: 6px 0; padding-left: 18px; display: grid; gap: 4px; }
 .check-result p { margin: 6px 0 0; }
+.cc-list li > div { display: grid; gap: 6px; justify-items: start; }
+.cc-run { padding: 6px 12px; font-size: .9rem; }
+.cc-list .check-result { margin-top: 0; justify-self: stretch; }
+#finish-view .summary-actions { grid-template-columns: 1fr 1fr; }
+#finish-view .summary-actions button { padding: 12px; }
+#finish-view #finish-next { grid-column: 1 / -1; }
