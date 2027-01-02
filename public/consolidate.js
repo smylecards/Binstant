@@ -58,7 +58,7 @@ function showResume() {
     const what = planLabel(saved);
     $('resume-title').textContent = done ? `${what} ✓ complete` : what;
     $('resume-sub').textContent = done
-      ? `Download its ${isEmptyMode() ? 'moved cards' : 'updated'} CSV, or pick the next box below.`
+      ? 'View it for the inventory CSV and the Card Chaos checklist, or clear it to plan something new.'
       : `${saved.done.length} of ${saved.steps.length} steps done${saved.source ? ` · planned ${when(saved.source)}` : ''}`;
     $('resume-btn').textContent = done ? 'View' : 'Resume';
     $('discard-btn').textContent = done ? 'Clear' : 'Discard';
